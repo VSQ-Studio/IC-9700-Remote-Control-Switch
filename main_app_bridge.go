@@ -144,6 +144,10 @@ func (a *App) OpenPreampWindow(theme string, scale int) error {
 	return a.backend.OpenPreampWindow(theme, scale)
 }
 
+func (a *App) OpenModLevelWindow(theme string, scale int) error {
+	return a.backend.OpenModLevelWindow(theme, scale)
+}
+
 func (a *App) CheckForUpdates() (backend.UpdateInfo, error) {
 	return a.backend.CheckForUpdates()
 }

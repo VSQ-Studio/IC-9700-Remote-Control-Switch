@@ -2,40 +2,36 @@ package app
 
 import "testing"
 
-func TestPreampBand9700(t *testing.T) {
+func TestUpdatePreampSelectionBitPreservesOtherControl(t *testing.T) {
 	cases := []struct {
-		frequency uint64
-		want      string
+		name    string
+		current byte
+		control string
+		enabled bool
+		want    byte
 	}{
-		{144000000, "144M"},
-		{146520000, "144M"},
-		{420000000, "430M"},
-		{433500000, "430M"},
-		{450000000, "430M"},
-		{1240000000, "1200M"},
-		{1296000000, "1200M"},
-		{7100000, ""},
+		{"enable internal only", 0x00, "internal", true, 0x01},
+		{"enable external only", 0x00, "external", true, 0x02},
+		{"enable internal preserves external", 0x02, "internal", true, 0x03},
+		{"disable internal preserves external", 0x03, "internal", false, 0x02},
+		{"disable external preserves internal", 0x03, "external", false, 0x01},
+		{"disable both across calls", 0x01, "external", false, 0x01},
 	}
 	for _, tc := range cases {
-		if got := preampBand9700(tc.frequency); got != tc.want {
-			t.Errorf("preampBand9700(%d) = %q, want %q", tc.frequency, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := updatePreampSelectionBit(tc.current, tc.control, tc.enabled)
+			if err != nil {
+				t.Fatalf("updatePreampSelectionBit() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("updatePreampSelectionBit() = %02X, want %02X", got, tc.want)
+			}
+		})
 	}
 }
 
-func TestPreampBand705(t *testing.T) {
-	cases := []struct {
-		frequency uint64
-		want      string
-	}{
-		{145000000, "144M"},
-		{433000000, "430M"},
-		{7100000, "HF / 50M / 其他"},
-		{50000000, "HF / 50M / 其他"},
-	}
-	for _, tc := range cases {
-		if got := preampBand705(tc.frequency); got != tc.want {
-			t.Errorf("preampBand705(%d) = %q, want %q", tc.frequency, got, tc.want)
-		}
+func TestUpdatePreampSelectionBitRejectsUnknownControl(t *testing.T) {
+	if _, err := updatePreampSelectionBit(0x00, "bias", true); err == nil {
+		t.Fatal("expected unknown control to be rejected")
 	}
 }

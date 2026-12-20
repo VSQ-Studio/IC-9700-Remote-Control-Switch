@@ -19,7 +19,7 @@ function applyTheme(theme) {
 
 function setText(id, value) {
   const el = $(id);
-  if (el && el.textContent !== String(value ?? '') ) el.textContent = String(value ?? '');
+  if (el && el.textContent !== String(value ?? '')) el.textContent = String(value ?? '');
 }
 
 function showMessage(message, kind = '') {
@@ -82,101 +82,49 @@ async function syncUIScale() {
 }
 
 window.addEventListener('storage', (event) => {
-  if (event.key === UI_SCALE_KEY) syncUIScale();
+  if (event.key === UI_SCALE_KEY) void syncUIScale();
 });
 
-function formatFrequency(hz) {
-  const value = Number(hz || 0);
-  return value > 0 ? (value / 1e6).toFixed(6) : '—';
-}
-
-function setStateValue(id, known, enabled, unavailableText = '—') {
+function setStateValue(id, known, enabled) {
   const el = $(id);
   if (!el) return;
-  if (!known) {
-    el.textContent = unavailableText;
-    el.className = 'preamp-state-value';
-    return;
-  }
-  el.textContent = enabled ? 'ON' : 'OFF';
-  el.className = `preamp-state-value ${enabled ? 'on' : 'off'}`;
+  el.textContent = known ? (enabled ? 'ON' : 'OFF') : '读取失败';
+  el.className = `preamp-state-value ${known ? (enabled ? 'on' : 'off') : 'unknown'}`;
 }
 
-function setControlButton(button, enabled, isOn, active) {
-  button.disabled = !enabled || controlInFlight;
-  if (button.dataset.control === 'bias') {
-    button.textContent = isOn ? '关闭偏置' : '开启偏置';
-  } else {
-    button.textContent = isOn ? '关闭' : '开启';
-  }
-  button.classList.toggle('selected', !!isOn && active);
+function updateToggle(button, connected, known, enabled, onLabel = '关闭', offLabel = '开启') {
+  button.disabled = !connected || !known || controlInFlight;
+  button.textContent = enabled ? onLabel : offLabel;
+  button.classList.toggle('selected', !!enabled);
 }
 
 function render9700(state) {
   $('ic9700Panel').hidden = false;
   $('ic705Panel').hidden = true;
-  const byBand = new Map((state.bands || []).map((item) => [item.band, item]));
-  for (const band of ['144M', '430M', '1200M']) {
-    const data = byBand.get(band) || {};
-    const card = document.querySelector(`[data-band-card="${band}"]`);
-    card?.classList.toggle('is-current', !!data.current);
-    const suffix = band === '144M' ? '144' : band === '430M' ? '430' : '1200';
-    setStateValue(`internalState${suffix}`, !!data.internalKnown, !!data.internalEnabled,
-      data.current ? '未知' : '非当前频段');
-    setStateValue(`externalState${suffix}`, !!data.externalKnown, !!data.externalEnabled,
-      data.current ? '未知' : '非当前频段');
-    setStateValue(`biasState${suffix}`, !!data.biasKnown, !!data.biasEnabled, '读取失败');
 
-    const buttons = card?.querySelectorAll('.preamp-switch') || [];
-    for (const button of buttons) {
-      const control = button.dataset.control;
-      if (control === 'bias') {
-        setControlButton(button, !!state.connected && !!data.biasKnown, !!data.biasEnabled, true);
-      } else {
-        const known = control === 'internal' ? !!data.internalKnown : !!data.externalKnown;
-        const enabled = control === 'internal' ? !!data.internalEnabled : !!data.externalEnabled;
-        setControlButton(button, !!state.connected && !!data.current && known, enabled, !!data.current);
-      }
-    }
+  const known = !!state.preampKnown;
+  setStateValue('internalState', known, !!state.internalEnabled);
+  setStateValue('externalState', known, !!state.externalEnabled);
+  updateToggle($('internalToggle'), !!state.connected, known, !!state.internalEnabled);
+  updateToggle($('externalToggle'), !!state.connected, !!state.externalKnown, !!state.externalEnabled);
+
+  const byBand = new Map((state.bands || []).map((item) => [item.band, item]));
+  for (const [band, suffix] of [['144M', '144'], ['430M', '430'], ['1200M', '1200']]) {
+    const data = byBand.get(band) || {};
+    setStateValue(`biasState${suffix}`, !!data.biasKnown, !!data.biasEnabled);
+    const button = document.querySelector(`.bias-toggle[data-band="${band}"]`);
+    if (button) updateToggle(button, !!state.connected, !!data.biasKnown, !!data.biasEnabled, '关闭偏置', '开启偏置');
   }
 }
 
 function render705(state) {
   $('ic9700Panel').hidden = true;
   $('ic705Panel').hidden = false;
-  const choices = [...document.querySelectorAll('.ic705-choice')];
-  const bandKnown = !!state.currentBandKnown;
-  const allowed = !bandKnown ? [] : (state.ic705TwoState ? [0, 1] : [0, 1, 2]);
-  $('ic705BandRule').textContent = !bandKnown
-    ? '当前频率未知，暂不可操作'
-    : state.ic705TwoState
-      ? '144 MHz / 430 MHz：OFF / ON'
-      : '其他频段：OFF / P.AMP1 / P.AMP2';
-  $('ic705BandNote').textContent = !bandKnown
-    ? '无法读取当前频率，程序无法确认是否处于 144 MHz 或 430 MHz 频段。为避免误发 P.AMP2，当前档位选择已锁定，请刷新状态。'
-    : state.ic705TwoState
-      ? '当前处于 144 MHz 或 430 MHz 频段，IC-705 仅支持 OFF / ON。P.AMP2 不可用。'
-      : '当前频段支持 OFF、P.AMP1、P.AMP2 三种选择。切换频段后会自动按对应规则重新显示。';
-  choices.forEach((button) => {
+  const known = !!state.preampKnown;
+  document.querySelectorAll('.ic705-choice').forEach((button) => {
     const value = Number(button.dataset.value);
-    const title = button.querySelector('span');
-    const subtitle = button.querySelector('small');
-    if (state.ic705TwoState && value === 1) {
-      title.textContent = 'ON';
-      subtitle.textContent = '开启前放';
-    } else if (value === 1) {
-      title.textContent = 'P.AMP1';
-      subtitle.textContent = '前放档位 1';
-    } else if (value === 2) {
-      title.textContent = 'P.AMP2';
-      subtitle.textContent = '前放档位 2';
-    } else {
-      title.textContent = 'OFF';
-      subtitle.textContent = '关闭前放';
-    }
-    button.hidden = !allowed.includes(value);
-    button.disabled = !state.connected || !state.preampKnown || controlInFlight || !allowed.includes(value);
-    button.classList.toggle('selected', bandKnown && !!state.preampKnown && Number(state.preampValue) === value);
+    button.disabled = !state.connected || !known || controlInFlight;
+    button.classList.toggle('selected', known && Number(state.preampValue) === value);
   });
 }
 
@@ -185,8 +133,13 @@ function renderState(state) {
   const connected = !!state?.connected;
   const model = state?.model || '—';
   setText('modelLabel', model);
-  setText('frequencyValue', formatFrequency(state?.frequency));
-  setText('currentBandLabel', state?.currentBandKnown ? state.currentBand : '频段未知');
+  setText('transportLabel', state?.transport === 'skycat'
+    ? 'SkyCAT TCP'
+    : state?.transport === 'wifi'
+      ? 'Wi-Fi / RS-BA1'
+      : state?.transport === 'serial'
+        ? 'USB / Bluetooth / 串口'
+        : '—');
   $('connectionState').textContent = connected ? '已连接' : '未连接';
   $('connectionState').className = `sat-state-pill ${connected ? 'sat-on' : 'sat-off'}`;
   $('refreshBtn').disabled = !connected || refreshInFlight || controlInFlight;
@@ -200,11 +153,10 @@ function renderState(state) {
 
   setText('lastTX', state?.lastTX || 'No data');
   setText('lastRX', state?.lastRX || 'No data');
-
   if (!connected) showMessage('请先连接 IC-9700 或 IC-705，再读取前放状态。');
   else if (state.error) showMessage(state.error, 'error');
-  else if (model === 'IC-9700') showMessage('已读取当前频段前放状态及 144M / 430M / 1200M 三路外置偏置。');
-  else showMessage('已读取 IC-705 当前频段的内置前放状态。');
+  else if (model === 'IC-9700') showMessage('已同步当前操作频段的前放选择及 144M / 430M / 1200M 三路独立偏置。');
+  else showMessage('已同步 IC-705 内置前放状态。144 / 430 MHz 请使用 OFF / ON。');
 }
 
 async function refresh() {
@@ -223,9 +175,9 @@ async function refresh() {
 }
 
 async function setControl(payload, label) {
-  if (controlInFlight) return;
+  if (!currentState?.connected || controlInFlight) return;
   controlInFlight = true;
-  renderState(currentState || {});
+  renderState(currentState);
   showMessage(`${label}…`);
   try {
     const data = await rpc('/api/preamp/control', {
@@ -236,48 +188,46 @@ async function setControl(payload, label) {
     showMessage(`${label}完成`, 'ok');
   } catch (err) {
     showMessage(String(err?.message || err), 'error');
-    await refreshAfterFailure();
+    try {
+      const data = await rpc('/api/preamp/state', { method: 'GET', headers: {} });
+      renderState(data.state || {});
+    } catch (_) {}
   } finally {
     controlInFlight = false;
     if (currentState) renderState(currentState);
   }
 }
 
-async function refreshAfterFailure() {
-  try {
-    const data = await rpc('/api/preamp/state', { method: 'GET', headers: {} });
-    renderState(data.state || {});
-  } catch (_) {}
-}
+$('internalToggle').addEventListener('click', () => {
+  const state = currentState;
+  if (!state?.preampKnown) return;
+  void setControl({ control: 'internal', enabled: !state.internalEnabled }, `${state.internalEnabled ? '关闭' : '开启'}内置 P.AMP`);
+});
 
-for (const button of document.querySelectorAll('.preamp-switch')) {
+$('externalToggle').addEventListener('click', () => {
+  const state = currentState;
+  if (!state?.externalKnown) return;
+  void setControl({ control: 'external', enabled: !state.externalEnabled }, `${state.externalEnabled ? '关闭' : '开启'} EXT-P.AMP`);
+});
+
+document.querySelectorAll('.bias-toggle').forEach((button) => {
   button.addEventListener('click', () => {
-    if (!currentState?.connected) return;
-    const control = button.dataset.control;
     const band = button.dataset.band;
-    const data = currentState.bands?.find((item) => item.band === band);
-    if (control === 'bias') {
-      if (!data?.biasKnown) return;
-      void setControl({ control, band, enabled: !data.biasEnabled }, `${band} 外置前放偏置`);
-      return;
-    }
-    if (!data?.current) return;
-    const enabled = control === 'internal' ? !data.internalEnabled : !data.externalEnabled;
-    const label = control === 'internal' ? `${band} 内置 P.AMP` : `${band} EXT-P.AMP`;
-    void setControl({ control, band, enabled }, label);
+    const item = currentState?.bands?.find((entry) => entry.band === band);
+    if (!item?.biasKnown) return;
+    void setControl({ control: 'bias', band, enabled: !item.biasEnabled }, `${band} 外置前放偏置`);
   });
-}
+});
 
-for (const button of document.querySelectorAll('.ic705-choice')) {
+document.querySelectorAll('.ic705-choice').forEach((button) => {
   button.addEventListener('click', () => {
-    if (!currentState?.connected) return;
     const value = Number(button.dataset.value);
     const labels = ['OFF', 'P.AMP1 / ON', 'P.AMP2'];
     void setControl({ control: 'internal', value }, `IC-705 前放 ${labels[value]}`);
   });
-}
+});
 
-$('refreshBtn').onclick = refresh;
+$('refreshBtn').onclick = () => void refresh();
 $('topmostBtn').onclick = async () => {
   try {
     const fn = window.runtime?.WindowSetAlwaysOnTop;
@@ -295,13 +245,9 @@ $('topmostBtn').onclick = async () => {
 };
 
 applyTheme(configuredTheme);
-try {
-  applyUIScale(Number(injected.scale || localStorage.getItem(UI_SCALE_KEY) || 100));
-} catch (_) {
-  applyUIScale(100);
-}
+applyUIScale(Number(injected.scale || 100));
+renderState({ connected: false, model: '—', preampKnown: false, bands: [] });
 void syncUIScale();
-renderState({ connected: false, model: '—', bands: [] });
 void refresh();
-window.setInterval(() => refresh(), 3500);
-window.setInterval(() => syncUIScale(), 1500);
+window.setInterval(() => void refresh(), 3500);
+window.setInterval(() => void syncUIScale(), 1500);

@@ -30,29 +30,6 @@ func TestExternalPreampBiasSubcommand(t *testing.T) {
 	}
 }
 
-func TestIs144Or430MHz(t *testing.T) {
-	cases := []struct {
-		hz   uint64
-		want bool
-	}{
-		{144000000, true},
-		{146520000, true},
-		{148000000, true},
-		{143999999, false},
-		{420000000, true},
-		{433000000, true},
-		{450000000, true},
-		{419999999, false},
-		{450000001, false},
-		{7100000, false},
-	}
-	for _, tc := range cases {
-		if got := is144Or430MHz(tc.hz); got != tc.want {
-			t.Errorf("is144Or430MHz(%d) = %v, want %v", tc.hz, got, tc.want)
-		}
-	}
-}
-
 func TestPreampCIFrames(t *testing.T) {
 	read := BuildFrame(0x16, 0x02)
 	wantRead := []byte{0xFE, 0xFE, 0xA2, 0xE0, 0x16, 0x02, 0xFD}

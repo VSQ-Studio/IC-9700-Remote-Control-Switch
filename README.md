@@ -16,16 +16,17 @@ RS-BA1 属于 Icom 专用网络协议。本项目按公开的逆向协议实现�
 
 ### IC-705 SkyCAT TCP
 
-IC-705 SkyCAT 连接通过 TCP 字节流直接发送和接收完整 CI-V 帧，例如请求帧 `FE FE A4 E0 ... FD`，读取回复 `FE FE E0 A4 ... FD`，写入确认 `FE FE E0 A4 FB FD`。该模式不发送 IC-9700 专用的 `PING/GET/SET` 文本命令。SkyCAT 侧需要提供原始 CI-V TCP 转发端点；如果服务端目前只支持旧版 ASCII 辅助协议，需要先启用或增加原始 CI-V 转发。
+IC-705 与 IC-9700 共用 `127.0.0.1:4537` 的受限 `PING/GET/SET` 辅助协议。服务端根据已加载的电台型号使用 CI-V 地址 `A4`，并只允许 IC-705 的 DATA、USB AF/IF、前放、MOD Level 等明确列出的设置。需要使用更新后的 SkyCAT 服务端扩展补丁；无需提供原始 CI-V TCP 转发，也不会开放频率、VFO、SAT 或 PTT 命令。
 
-IC-9700 的 SkyCAT 连接保持原有 `PING/GET/SET` 辅助协议与命令白名单，SAT VFO、频率和模式等高频控制仍由 SkyRoof 负责。两个型号的 CI-V 地址和命令选择器由各自型号配置管理。
+IC-9700 和 IC-705 的 SkyCAT 连接统一使用 `PING/GET/SET` 辅助协议，并按电台型号严格校验 CI-V 命令白名单。SAT VFO、频率和模式等控制仍由 SkyRoof 负责。
 
 IC-705 的 SAT 控制入口仍会被禁用，因为当前 SAT 窗口使用 IC-9700 专有的 Satellite Mode / D0-D1 命令流程。
 
 ## 当前功能
 
-- 顶部功能栏：退出、连接、SAT、前放控制
-- 前放独立浮动子窗口：支持 IC-9700 三频段外置前放偏置、当前频段内置/外置前放选择，以及 IC-705 内置前放档位控制
+- 顶部功能栏：退出、连接、SAT、前放控制、MOD Level
+- 前放独立浮动子窗口：支持 IC-9700 当前选中频段的内置/外置前放选择、144/430/1200 MHz 三路独立偏置，以及 IC-705 内置前放档位控制；USB/串口和型号专属扩展后的 SkyCAT TCP 均可使用
+- MOD Level 独立浮动子窗口：IC-9700 提供 ACC / USB / LAN，IC-705 提供 USB / WLAN，范围 0–100%
 - 连接配置独立弹窗：串口、波特率、IC-705 Wi-Fi、SkyCAT TCP
 - 保存最近一次串口配置；主界面连接按钮可一键连接
 - 未配置或连接失败时自动打开连接配置并提示修改
@@ -46,9 +47,24 @@ IC-705 的 SAT 控制入口仍会被禁用，因为当前 SAT 窗口使用 IC-97
 
 前放控制使用与 SAT 相同的独立原生子窗口，主进程独占电台连接，子窗口通过带随机令牌的本机 RPC 执行读写。
 
-- IC-9700：`16 02` 控制当前操作频段的 P.AMP 与 EXT-P.AMP 选择（bit 0 / bit 1）；电台按频段分别记忆内置 P.AMP 状态。非当前频段的内置/外置选择状态不会用当前频段读数冒充，需在电台上切换到对应频段后刷新。
-- IC-9700 外置前放偏置：`1A 05 0093`、`0094`、`0095` 分别控制 144M、430M、1200M 三路，三路可独立读取和开关。
-- IC-705：`16 02` 的 `00/01/02` 分别表示 OFF/P.AMP1/P.AMP2；144 MHz 和 430 MHz 频段只允许 `00=OFF`、`01=ON`，不会显示或发送 P.AMP2。 IC-9700 的受限 SkyCAT ASCII 辅助接口暂未开放上述前放命令，因此前放窗口仅在 USB/串口 CI-V 下启用；IC-705 SkyCAT 使用原始 CI-V 帧，可使用前放窗口。
+- IC-9700：`16 02` 控制电台当前选中频段的 P.AMP 与 EXT-P.AMP 选择（bit 0 / bit 1）。电台自身按频段记忆该选择。应用不读取当前频率，也不切换 VFO；子窗口只显示当前 `16 02` 返回的状态。
+- IC-9700 外置前放偏置：`1A 05 0093`、`0094`、`0095` 分别控制 144M、430M、1200M 三路，三路独立读取和开关。
+- IC-705：`16 02` 的 `00/01/02` 分别表示 OFF/P.AMP1/P.AMP2。144 MHz 和 430 MHz 频段的文档含义为 `00=OFF`、`01=ON`，没有 P.AMP 档位切换；为避免读取或改变频率，界面始终展示完整三项，并在窗口中注明这项频段限制。
+- MOD Level：IC-9700 使用 `1A 05 0112/0113/0114` 分别读写 ACC/USB/LAN MOD Level；IC-705 使用 `1A 05 0116/0117` 分别读写 USB/WLAN MOD Level。所有值均为四位 BCD `0000..0255`，界面换算为 `0..100%`。
+- SkyCAT 辅助端口按型号开放前放和 MOD Level 白名单：IC-9700 提供 P.AMP、三路偏置及 ACC/USB/LAN，IC-705 提供 P.AMP 档位及 USB/WLAN。连接仍然不开放频率读取、原始 CI-V、频率/VFO/SAT 写入或 PTT。需要先将本次交付附带的 `SkyCAT-auxiliary-preamp-modlevel.patch` 应用并构建更新后的 SkyCAT `skycatd`，之后两款电台均可通过 SkyCAT TCP 使用前放及 MOD Level 窗口。串口/USB 连接不需要额外的 SkyCAT 修改。
+
+## SkyCAT 服务端扩展
+
+SkyCAT 的 `4537` 辅助服务为 IC-9700 和 IC-705 共用，采用严格的型号专属 CI-V 命令白名单。前放及 MOD Level 控制需要服务端增加两个型号的选择器，并使用对应的 CI-V 地址。补丁文件随本次交付单独提供，在 SkyCAT 仓库根目录执行：
+
+```powershell
+# 在 SkyCAT 仓库根目录执行
+git apply --check .\SkyCAT-auxiliary-preamp-modlevel.patch
+git apply .\SkyCAT-auxiliary-preamp-modlevel.patch
+dotnet test SkyCat.sln
+```
+
+然后按 SkyCAT 项目的正式发布流程重新构建并替换 `skycatd`。该补丁扩展 IC-9700/IC-705 的受限辅助服务，只增加前放、偏置及 MOD Level 等固定白名单命令，不开放频率查询、任意 CI-V、VFO/SAT 写入或 PTT。
 
 ## SAT CI-V 控制
 
@@ -95,7 +111,7 @@ wails build
 3. Remote Control Switch 选择 **SkyCAT TCP**，填写
    `127.0.0.1:4537`，保存后点击连接。
 
-该端口**不同于标准 rigctl 4532**。IC-9700 使用受限的 ASCII `PING/GET/SET` 辅助协议读取和设置 DATA 输入源、USB AF/IF 输出、压缩器、COMP LEVEL、CW 速度及 RF POWER；IC-705 模式使用原始 CI-V TCP 字节流，传送 A4 地址的 CI-V 命令和响应。SAT 模式仅可读，**SkyCAT TCP 下的 SAT 窗口、MAIN/SUB VFO、频率和模式修改被禁用**：这些操作仍由 SkyRoof 负责，以避免 Doppler 和卫星模式冲突。
+该端口**不同于标准 rigctl 4532**。IC-9700 和 IC-705 均使用受限的 ASCII `PING/GET/SET` 辅助协议；服务端根据型号选择 CI-V 地址及固定选择器。IC-9700 提供 DATA 输入源、USB AF/IF、压缩器、COMP LEVEL、CW 速度、RF POWER、前放、三路外置前放偏置及 ACC/USB/LAN MOD Level；IC-705 提供对应的 DATA / USB 设置、前放档位及 USB/WLAN MOD Level。启用前放与 MOD Level 的 SkyCAT TCP 控制前，请先应用本次交付单独提供的 `SkyCAT-auxiliary-preamp-modlevel.patch` 并重新构建 `skycatd`。应用不会读取当前频率。SAT 模式仅可读，**SkyCAT TCP 下的 SAT 窗口、MAIN/SUB VFO、频率和模式修改被禁用**：这些操作仍由 SkyRoof 负责，以避免 Doppler 和卫星模式冲突。
 
 原串口连接仍然可用。新连接不会占用第二个 COM，也不会
 增加 RS-BA1 LAN 会话，但所有命令最终仍与 SkyRoof 共用 SkyCAT

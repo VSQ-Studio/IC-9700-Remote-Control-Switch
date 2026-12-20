@@ -81,7 +81,7 @@ h1 { margin: 1px 0 0; font-size: 20px; letter-spacing: -.02em; }
 }
 .menu-btn:hover { border-color: var(--cyan); box-shadow: 0 6px 16px rgba(91, 206, 250, .11); }
 .menu-btn.sat { border-color: rgba(91, 206, 250, .45); color: #1583ac; }
-.menu-btn.preamp { border-color: rgba(91, 206, 250, .45); color: #1583ac; }
+.menu-btn.preamp, .menu-btn.modlevel { border-color: rgba(91, 206, 250, .45); color: #1583ac; }
 .menu-btn.update { color: #1583ac; }
 .menu-btn.theme { min-width: 38px; padding: 0; }
 .menu-btn.danger:hover { border-color: rgba(245, 169, 184, .78); color: var(--danger); }

@@ -706,10 +706,10 @@ func (c *Client) SetWLANOutput(ctx context.Context, output WLANOutput) error {
 }
 
 // GetPreampSelection reads command 16 / sub-command 02.
-// On IC-9700 the returned bit field is 00..03: bit 0 is the internal P.AMP
-// and bit 1 is the currently selected EXT-P.AMP. On IC-705 the values are
-// 00=OFF, 01=P.AMP1, 02=P.AMP2, except in the 144/430 MHz bands where only
-// 00=OFF and 01=ON are supported.
+// IC-9700: 00..03, bit 0 is P.AMP and bit 1 is EXT-P.AMP for the radio's
+// currently selected band. IC-705: 00=OFF, 01=P.AMP1, 02=P.AMP2. In the
+// IC-705 144/430 MHz bands the radio itself defines 00=OFF and 01=ON; no
+// band/frequency query is needed to read the selector.
 func (c *Client) GetPreampSelection(ctx context.Context) (byte, error) {
 	f, err := c.sendRead(ctx, 0x16, 0x02)
 	if err != nil {
@@ -722,13 +722,6 @@ func (c *Client) GetPreampSelection(ctx context.Context) (byte, error) {
 	max := byte(0x03)
 	if c.Model() == ModelIC705 {
 		max = 0x02
-		frequency, freqErr := c.GetCurrentFrequency(ctx)
-		if freqErr != nil {
-			return 0, fmt.Errorf("read IC-705 band before validating preamp state: %w", freqErr)
-		}
-		if is144Or430MHz(frequency) {
-			max = 0x01
-		}
 	}
 	if v > max {
 		return 0, fmt.Errorf("unsupported %s preamp value: %02X", c.Model(), v)
@@ -736,22 +729,17 @@ func (c *Client) GetPreampSelection(ctx context.Context) (byte, error) {
 	return v, nil
 }
 
-// SetPreampSelection writes command 16 / sub-command 02 after validating the
-// model-specific range against the current operating frequency.
+// SetPreampSelection writes command 16 / sub-command 02. The radio applies
+// its own per-band interpretation. IC-705 callers can select 00..02 without
+// an extra frequency read; on 144/430 MHz the documented values are 00=OFF
+// and 01=ON, so P.AMP2 is not available on those bands.
 func (c *Client) SetPreampSelection(ctx context.Context, value byte) error {
 	max := byte(0x03)
 	if c.Model() == ModelIC705 {
 		max = 0x02
-		frequency, err := c.GetCurrentFrequency(ctx)
-		if err != nil {
-			return fmt.Errorf("read IC-705 band before setting preamp: %w", err)
-		}
-		if is144Or430MHz(frequency) {
-			max = 0x01
-		}
 	}
 	if value > max {
-		return fmt.Errorf("preamp value %02X is not supported by %s at the current frequency", value, c.Model())
+		return fmt.Errorf("preamp value %02X is not supported by %s", value, c.Model())
 	}
 	return c.sendSet(ctx, 0x16, 0x02, value)
 }
@@ -808,19 +796,6 @@ func externalPreampBiasSubcommand(band string) (byte, error) {
 	default:
 		return 0, fmt.Errorf("unsupported external preamp bias band %q", band)
 	}
-}
-
-// is144Or430MHz identifies the IC-705 bands whose preamp selector is a
-// two-state switch. These limits follow the IC-705 CI-V Reference Guide.
-// Is144Or430Band reports whether a frequency falls in the IC-705 bands
-// where CI-V 16/02 exposes only OFF and ON.
-func Is144Or430Band(frequency uint64) bool {
-	return is144Or430MHz(frequency)
-}
-
-func is144Or430MHz(frequency uint64) bool {
-	return (frequency >= 144000000 && frequency <= 148000000) ||
-		(frequency >= 420000000 && frequency <= 450000000)
 }
 
 // GetSatelliteMode reads SET > Function > Satellite Mode.

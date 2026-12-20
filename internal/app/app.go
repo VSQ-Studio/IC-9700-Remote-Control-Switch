@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -19,39 +20,52 @@ type App struct {
 	ctx        context.Context
 	satellite  *SatelliteWindowService
 	preamp     *PreampWindowService
+	modLevel   *ModLevelWindowService
 	satStateMu sync.RWMutex
 	satState   SatelliteStatus
 	satStateOK bool
 }
 
 type PreampBandStatus struct {
-	Band            string `json:"band"`
-	Range           string `json:"range"`
-	Current         bool   `json:"current"`
-	InternalKnown   bool   `json:"internalKnown"`
-	InternalEnabled bool   `json:"internalEnabled"`
-	ExternalKnown   bool   `json:"externalKnown"`
-	ExternalEnabled bool   `json:"externalEnabled"`
-	BiasKnown       bool   `json:"biasKnown"`
-	BiasEnabled     bool   `json:"biasEnabled"`
+	Band        string `json:"band"`
+	Range       string `json:"range"`
+	BiasKnown   bool   `json:"biasKnown"`
+	BiasEnabled bool   `json:"biasEnabled"`
 }
 
 type PreampWindowState struct {
-	Connected        bool               `json:"connected"`
-	Model            string             `json:"model"`
-	Frequency        uint64             `json:"frequency"`
-	CurrentBand      string             `json:"currentBand"`
-	CurrentBandKnown bool               `json:"currentBandKnown"`
-	IC705TwoState    bool               `json:"ic705TwoState"`
-	PreampValue      int                `json:"preampValue"`
-	PreampKnown      bool               `json:"preampKnown"`
-	InternalEnabled  bool               `json:"internalEnabled"`
-	ExternalEnabled  bool               `json:"externalEnabled"`
-	ExternalKnown    bool               `json:"externalKnown"`
-	Bands            []PreampBandStatus `json:"bands"`
-	Error            string             `json:"error"`
-	LastTX           string             `json:"lastTX"`
-	LastRX           string             `json:"lastRX"`
+	Connected       bool               `json:"connected"`
+	Model           string             `json:"model"`
+	Port            string             `json:"port"`
+	Transport       string             `json:"transport"`
+	PreampValue     int                `json:"preampValue"`
+	PreampKnown     bool               `json:"preampKnown"`
+	InternalEnabled bool               `json:"internalEnabled"`
+	ExternalEnabled bool               `json:"externalEnabled"`
+	ExternalKnown   bool               `json:"externalKnown"`
+	Bands           []PreampBandStatus `json:"bands"`
+	Error           string             `json:"error"`
+	LastTX          string             `json:"lastTX"`
+	LastRX          string             `json:"lastRX"`
+}
+
+type ModLevelItem struct {
+	Input string `json:"input"`
+	Label string `json:"label"`
+	Level int    `json:"level"`
+	Raw   int    `json:"raw"`
+	Known bool   `json:"known"`
+}
+
+type ModLevelWindowState struct {
+	Connected bool           `json:"connected"`
+	Model     string         `json:"model"`
+	Port      string         `json:"port"`
+	Transport string         `json:"transport"`
+	Levels    []ModLevelItem `json:"levels"`
+	Error     string         `json:"error"`
+	LastTX    string         `json:"lastTX"`
+	LastRX    string         `json:"lastRX"`
 }
 
 type SatelliteStatus struct {
@@ -89,7 +103,12 @@ type RadioAssistStatus struct {
 }
 
 func NewApp() *App {
-	return &App{civ: civ.NewClient(), satellite: NewSatelliteWindowService(), preamp: NewPreampWindowService()}
+	return &App{
+		civ:       civ.NewClient(),
+		satellite: NewSatelliteWindowService(),
+		preamp:    NewPreampWindowService(),
+		modLevel:  NewModLevelWindowService(),
+	}
 }
 
 func (a *App) Startup(ctx context.Context) {
@@ -101,6 +120,7 @@ func (a *App) Startup(ctx context.Context) {
 func (a *App) Shutdown(_ context.Context) {
 	a.satellite.Stop()
 	a.preamp.Stop()
+	a.modLevel.Stop()
 	_ = a.civ.Disconnect()
 }
 
@@ -596,16 +616,13 @@ func (a *App) OpenPreampWindow(theme string, scale int) error {
 	if !a.civ.Connected() {
 		return fmt.Errorf("请先连接电台，再打开前放控制")
 	}
-	if a.civ.Model() == civ.ModelIC9700 && a.civ.IsSkyCAT() {
-		return fmt.Errorf("IC-9700 当前 SkyCAT 辅助协议没有开放前放命令，请改用 USB/串口 CI-V 连接")
-	}
 	return a.preamp.Start(a, theme, scale)
 }
 
-// GetPreampWindowState reads the active-band P.AMP selector and, on the
-// IC-9700, all three independently configurable external preamp bias outputs.
-// CI-V 16/02 describes the currently selected operating band only, so that
-// value is deliberately not copied into the two inactive-band rows.
+// GetPreampWindowState reads the P.AMP selector and all independent external
+// preamp bias outputs. It deliberately does not query the operating frequency:
+// command 16/02 operates on the radio's currently selected band, while the
+// three IC-9700 bias outputs are independently addressable by band.
 func (a *App) GetPreampWindowState() PreampWindowState {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -613,39 +630,25 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 	state := PreampWindowState{
 		Connected:   a.civ.Connected(),
 		Model:       string(a.civ.Model()),
+		Port:        a.civ.PortName(),
+		Transport:   "serial",
 		PreampValue: -1,
+	}
+	if a.civ.IsSkyCAT() {
+		state.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		state.Transport = "wifi"
 	}
 	if !state.Connected {
 		state.Error = "Not connected"
 		state.LastTX, state.LastRX = a.civ.LastFrames()
 		return state
 	}
-	if a.civ.Model() == civ.ModelIC9700 && a.civ.IsSkyCAT() {
-		state.Error = "IC-9700 当前 SkyCAT 辅助协议未开放前放命令，请改用 USB/串口 CI-V"
-		state.LastTX, state.LastRX = a.civ.LastFrames()
-		return state
-	}
 
 	ctx := a.civContext()
-	frequency, frequencyErr := a.civ.GetCurrentFrequency(ctx)
-	if frequencyErr != nil {
-		state.Error = frequencyErr.Error()
-	} else {
-		state.Frequency = frequency
-		if a.civ.Model() == civ.ModelIC9700 {
-			state.CurrentBand = preampBand9700(frequency)
-		} else {
-			state.CurrentBand = preampBand705(frequency)
-			state.IC705TwoState = civ.Is144Or430Band(frequency)
-		}
-		state.CurrentBandKnown = state.CurrentBand != ""
-	}
-
 	value, err := a.civ.GetPreampSelection(ctx)
 	if err != nil {
-		if state.Error == "" {
-			state.Error = err.Error()
-		}
+		state.Error = err.Error()
 	} else {
 		state.PreampValue = int(value)
 		state.PreampKnown = true
@@ -664,17 +667,10 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 		}
 		for i := range bands {
 			band := &bands[i]
-			band.Current = state.CurrentBandKnown && state.CurrentBand == band.Band
-			if band.Current && state.PreampKnown {
-				band.InternalKnown = true
-				band.InternalEnabled = state.InternalEnabled
-				band.ExternalKnown = true
-				band.ExternalEnabled = state.ExternalEnabled
-			}
 			bias, biasErr := a.civ.GetExternalPreampBias(ctx, band.Band)
 			if biasErr != nil {
 				if state.Error == "" {
-					state.Error = biasErr.Error()
+					state.Error = fmt.Sprintf("读取 %s 外置前放偏置失败：%v", band.Band, biasErr)
 				}
 			} else {
 				band.BiasKnown = true
@@ -689,9 +685,10 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 }
 
 // SetPreampWindowControl applies one action from the preamp child window.
-// IC-9700's internal/EXT selection is scoped to the current operating band;
-// its external bias outputs are separately addressable per band. IC-705 uses
-// a model-specific single selector and has no external bias controls here.
+// IC-9700's 16/02 selector controls the internal and selected EXT-P.AMP bits
+// for the radio's currently selected band. The separate 1A/05 selectors
+// independently control each external bias output. IC-705 exposes OFF,
+// P.AMP1 and P.AMP2 through the same 16/02 selector.
 func (a *App) SetPreampWindowControl(control, band string, value int, enabled bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -701,10 +698,6 @@ func (a *App) SetPreampWindowControl(control, band string, value int, enabled bo
 	}
 	ctx := a.civContext()
 	model := a.civ.Model()
-	if model == civ.ModelIC9700 && a.civ.IsSkyCAT() {
-		return fmt.Errorf("IC-9700 当前 SkyCAT 辅助协议未开放前放命令，请改用 USB/串口 CI-V")
-	}
-
 	if model == civ.ModelIC705 {
 		if control != "internal" {
 			return fmt.Errorf("IC-705 does not support this external preamp control")
@@ -717,25 +710,13 @@ func (a *App) SetPreampWindowControl(control, band string, value int, enabled bo
 
 	switch strings.ToLower(strings.TrimSpace(control)) {
 	case "internal", "external":
-		frequency, err := a.civ.GetCurrentFrequency(ctx)
-		if err != nil {
-			return fmt.Errorf("read current band before changing preamp: %w", err)
-		}
-		currentBand := preampBand9700(frequency)
-		if currentBand == "" || !strings.EqualFold(strings.TrimSpace(band), currentBand) {
-			return fmt.Errorf("电台当前频段已变化或不在 144M/430M/1200M，请刷新前放状态后重试")
-		}
 		current, err := a.civ.GetPreampSelection(ctx)
 		if err != nil {
 			return err
 		}
-		mask := byte(0x01)
-		if strings.EqualFold(strings.TrimSpace(control), "external") {
-			mask = 0x02
-		}
-		updated := current &^ mask
-		if enabled {
-			updated |= mask
+		updated, err := updatePreampSelectionBit(current, control, enabled)
+		if err != nil {
+			return err
 		}
 		return a.civ.SetPreampSelection(ctx, updated)
 	case "bias":
@@ -745,32 +726,127 @@ func (a *App) SetPreampWindowControl(control, band string, value int, enabled bo
 	}
 }
 
-func preampBand9700(frequency uint64) string {
-	switch {
-	case frequency >= 144000000 && frequency <= 148000000:
-		return "144M"
-	case frequency >= 420000000 && frequency <= 450000000:
-		return "430M"
-	case frequency >= 1240000000 && frequency <= 1300000000:
-		return "1200M"
+func updatePreampSelectionBit(current byte, control string, enabled bool) (byte, error) {
+	var mask byte
+	switch strings.ToLower(strings.TrimSpace(control)) {
+	case "internal":
+		mask = 0x01
+	case "external":
+		mask = 0x02
 	default:
-		return ""
+		return 0, fmt.Errorf("unsupported P.AMP selector %q", control)
 	}
+	updated := current &^ mask
+	if enabled {
+		updated |= mask
+	}
+	return updated, nil
 }
 
-func preampBand705(frequency uint64) string {
-	if civ.Is144Or430Band(frequency) {
-		if frequency <= 148000000 {
-			return "144M"
-		}
-		return "430M"
+// OpenModLevelWindow opens the model-specific MOD Input level panel.
+func (a *App) OpenModLevelWindow(theme string, scale int) error {
+	if !a.civ.Connected() {
+		return fmt.Errorf("请先连接电台，再打开 MOD Level 控制")
 	}
-	return "HF / 50M / 其他"
+	return a.modLevel.Start(a, theme, scale)
+}
+
+// GetModLevelWindowState reads all MOD Input level registers supported by the
+// currently selected radio. IC-9700 exposes ACC/USB/LAN; IC-705 exposes USB/WLAN.
+func (a *App) GetModLevelWindowState() ModLevelWindowState {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+
+	state := ModLevelWindowState{
+		Connected: a.civ.Connected(),
+		Model:     string(a.civ.Model()),
+		Port:      a.civ.PortName(),
+		Transport: "serial",
+	}
+	if a.civ.IsSkyCAT() {
+		state.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		state.Transport = "wifi"
+	}
+	if !state.Connected {
+		state.Error = "Not connected"
+		state.LastTX, state.LastRX = a.civ.LastFrames()
+		return state
+	}
+
+	ctx := a.civContext()
+	labels := map[civ.ModLevelInput]string{
+		civ.ModLevelACC:  "ACC MOD Level",
+		civ.ModLevelUSB:  "USB MOD Level",
+		civ.ModLevelLAN:  "LAN MOD Level",
+		civ.ModLevelWLAN: "WLAN MOD Level",
+	}
+	for _, input := range a.civ.ModLevelInputs() {
+		item := ModLevelItem{Input: string(input), Label: labels[input], Level: -1, Raw: -1}
+		raw, err := a.civ.GetModLevel(ctx, input)
+		if err != nil {
+			if state.Error == "" {
+				state.Error = fmt.Sprintf("读取 %s 失败：%v", item.Label, err)
+			}
+		} else {
+			item.Raw = raw
+			item.Level = modLevelToPercent(raw)
+			item.Known = true
+		}
+		state.Levels = append(state.Levels, item)
+	}
+	state.LastTX, state.LastRX = a.civ.LastFrames()
+	return state
+}
+
+// SetModLevelWindowValue accepts a UI percentage and converts it to the
+// radio's four-digit BCD 0000..0255 range.
+func (a *App) SetModLevelWindowValue(input string, percent int) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if !a.civ.Connected() {
+		return fmt.Errorf("not connected")
+	}
+	if percent < 0 || percent > 100 {
+		return fmt.Errorf("MOD level percentage out of range: %d%%", percent)
+	}
+	value := civ.ModLevelInput(strings.ToUpper(strings.TrimSpace(input)))
+	allowed := false
+	for _, candidate := range a.civ.ModLevelInputs() {
+		if candidate == value {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("MOD level input %q is not supported by %s", input, a.civ.Model())
+	}
+	raw := modLevelToRaw(percent)
+	return a.civ.SetModLevel(a.civContext(), value, raw)
+}
+
+func modLevelToPercent(raw int) int {
+	if raw < 0 {
+		raw = 0
+	} else if raw > 255 {
+		raw = 255
+	}
+	return int(math.Round(float64(raw) * 100.0 / 255.0))
+}
+
+func modLevelToRaw(percent int) int {
+	if percent < 0 {
+		percent = 0
+	} else if percent > 100 {
+		percent = 100
+	}
+	return int(math.Round(float64(percent) * 255.0 / 100.0))
 }
 
 func (a *App) SetUIScale(scale int) error {
 	a.satellite.SetUIScale(scale)
 	a.preamp.SetUIScale(scale)
+	a.modLevel.SetUIScale(scale)
 	return nil
 }
 

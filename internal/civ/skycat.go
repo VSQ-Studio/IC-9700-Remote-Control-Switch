@@ -13,29 +13,56 @@ import (
 	"time"
 )
 
-// The IC-9700 dedicated SkyCAT port is deliberately NOT the generic rigctl
-// port. Its legacy ASCII bridge accepts only these setting selectors. IC-705
-// uses the raw CI-V TCP path below and does not use this allowlist.
+// The dedicated SkyCAT auxiliary port is deliberately NOT the generic rigctl
+// port. Both supported radios use a strict model-specific ASCII allowlist; the
+// server serializes each request with the other SkyCAT clients.
 type skycatSetting struct {
+	model    RadioModel
 	name     string
 	selector []byte
 	size     int
 	writable bool
 }
 
+// The dedicated SkyCAT auxiliary endpoint is a per-model allowlist. The same
+// logical setting can have different CI-V selectors on different radios.
 var skycatSettings = []skycatSetting{
-	{"DATA_OFF", []byte{0x1A, 0x05, 0x01, 0x15}, 1, true},
-	{"DATA_MOD", []byte{0x1A, 0x05, 0x01, 0x16}, 1, true},
-	{"USB_OUTPUT", []byte{0x1A, 0x05, 0x01, 0x05}, 1, true},
-	{"COMP", []byte{0x16, 0x44}, 1, true},
-	{"COMP_LEVEL", []byte{0x14, 0x0E}, 2, true},
-	{"KEY_SPEED", []byte{0x14, 0x0C}, 2, true},
-	{"RF_POWER", []byte{0x14, 0x0A}, 2, true},
-	{"SAT_MODE", []byte{0x16, 0x5A}, 1, false},
+	// IC-9700 selectors.
+	{ModelIC9700, "DATA_OFF", []byte{0x1A, 0x05, 0x01, 0x15}, 1, true},
+	{ModelIC9700, "DATA_MOD", []byte{0x1A, 0x05, 0x01, 0x16}, 1, true},
+	{ModelIC9700, "USB_OUTPUT", []byte{0x1A, 0x05, 0x01, 0x05}, 1, true},
+	{ModelIC9700, "PREAMP", []byte{0x16, 0x02}, 1, true},
+	{ModelIC9700, "PREAMP_BIAS_144", []byte{0x1A, 0x05, 0x00, 0x93}, 1, true},
+	{ModelIC9700, "PREAMP_BIAS_430", []byte{0x1A, 0x05, 0x00, 0x94}, 1, true},
+	{ModelIC9700, "PREAMP_BIAS_1200", []byte{0x1A, 0x05, 0x00, 0x95}, 1, true},
+	{ModelIC9700, "MOD_LEVEL_ACC", []byte{0x1A, 0x05, 0x01, 0x12}, 2, true},
+	{ModelIC9700, "MOD_LEVEL_USB", []byte{0x1A, 0x05, 0x01, 0x13}, 2, true},
+	{ModelIC9700, "MOD_LEVEL_LAN", []byte{0x1A, 0x05, 0x01, 0x14}, 2, true},
+	{ModelIC9700, "COMP", []byte{0x16, 0x44}, 1, true},
+	{ModelIC9700, "COMP_LEVEL", []byte{0x14, 0x0E}, 2, true},
+	{ModelIC9700, "KEY_SPEED", []byte{0x14, 0x0C}, 2, true},
+	{ModelIC9700, "RF_POWER", []byte{0x14, 0x0A}, 2, true},
+	{ModelIC9700, "SAT_MODE", []byte{0x16, 0x5A}, 1, false},
+
+	// IC-705 selectors. PREAMP 16/02 is common to both models, but its
+	// accepted value range is validated by the model-aware CI-V client.
+	{ModelIC705, "DATA_OFF", []byte{0x1A, 0x05, 0x01, 0x18}, 1, true},
+	{ModelIC705, "DATA_MOD", []byte{0x1A, 0x05, 0x01, 0x19}, 1, true},
+	{ModelIC705, "USB_OUTPUT", []byte{0x1A, 0x05, 0x01, 0x09}, 1, true},
+	{ModelIC705, "PREAMP", []byte{0x16, 0x02}, 1, true},
+	{ModelIC705, "MOD_LEVEL_USB", []byte{0x1A, 0x05, 0x01, 0x16}, 2, true},
+	{ModelIC705, "MOD_LEVEL_WLAN", []byte{0x1A, 0x05, 0x01, 0x17}, 2, true},
+	{ModelIC705, "COMP", []byte{0x16, 0x44}, 1, true},
+	{ModelIC705, "COMP_LEVEL", []byte{0x14, 0x0E}, 2, true},
+	{ModelIC705, "KEY_SPEED", []byte{0x14, 0x0C}, 2, true},
+	{ModelIC705, "RF_POWER", []byte{0x14, 0x0A}, 2, true},
 }
 
-func skycatMatch(cmd []byte, write bool) (skycatSetting, []byte, error) {
+func skycatMatch(model RadioModel, cmd []byte, write bool) (skycatSetting, []byte, error) {
 	for _, setting := range skycatSettings {
+		if setting.model != model {
+			continue
+		}
 		n := len(setting.selector)
 		if !write && bytes.Equal(cmd, setting.selector) {
 			return setting, nil, nil
@@ -46,7 +73,7 @@ func skycatMatch(cmd []byte, write bool) (skycatSetting, []byte, error) {
 		}
 	}
 	return skycatSetting{}, nil,
-		fmt.Errorf("SkyCAT auxiliary port does not allow CI-V % X (SkyRoof owns SAT, VFO and tuning)", cmd)
+		fmt.Errorf("SkyCAT auxiliary port does not allow % X for %s (SAT, VFO and tuning remain restricted)", cmd, model)
 }
 
 func (c *Client) IsSkyCAT() bool {
@@ -96,16 +123,10 @@ func (c *Client) ConnectSkyCAT(addr string) error {
 		_ = c.wifi.Disconnect()
 		c.wifi = nil
 	}
-	if model == ModelIC705 {
-		// IC-705 uses an unmodified CI-V byte stream over this dedicated TCP
-		// socket. It deliberately does not use the IC-9700 Switch ASCII API.
-		c.skycatRawCIV = true
-		c.skycatReader = nil
-		return nil
-	}
 	c.skycatRawCIV = false
 	c.skycatReader = bufio.NewReader(conn)
-	// The IC-9700 retains the existing restricted SkyCAT auxiliary API.
+	// Both radios use the model-aware restricted ASCII auxiliary API. The
+	// server owns the one physical CI-V connection and validates each selector.
 	reply, err := c.skycatRequestLocked(context.Background(), "PING")
 	if err != nil || reply != "PONG" {
 		_ = conn.Close()
@@ -168,11 +189,11 @@ func (c *Client) skycatReadLocked(ctx context.Context, cmd ...byte) ([]byte, err
 			return isResponseForAddress(frame, c.profileLocked().address, cmd...) || isNGForAddress(frame, c.profileLocked().address)
 		})
 	}
-	setting, _, err := skycatMatch(cmd, false)
+	setting, _, err := skycatMatch(c.profileLocked().model, cmd, false)
 	if err != nil {
 		return nil, err
 	}
-	c.lastTX = BuildFrame(cmd...)
+	c.lastTX = c.buildFrameLocked(cmd...)
 	response, err := c.skycatRequestLocked(ctx, "GET "+setting.name)
 	if err != nil {
 		return nil, err
@@ -186,7 +207,7 @@ func (c *Client) skycatReadLocked(ctx context.Context, cmd ...byte) ([]byte, err
 	}
 	// Return exactly the same CI-V reply as the original serial driver so all
 	// existing IC-9700 decoders, UI models, and value conversions remain intact.
-	frame := append([]byte{0xFE, 0xFE, ControllerAddress, RadioAddress}, cmd...)
+	frame := append([]byte{0xFE, 0xFE, ControllerAddress, c.profileLocked().address}, cmd...)
 	frame = append(frame, data...)
 	frame = append(frame, 0xFD)
 	c.lastRX = append([]byte(nil), frame...)
@@ -206,11 +227,11 @@ func (c *Client) skycatWriteLocked(ctx context.Context, cmd ...byte) error {
 		}
 		return nil
 	}
-	setting, data, err := skycatMatch(cmd, true)
+	setting, data, err := skycatMatch(c.profileLocked().model, cmd, true)
 	if err != nil {
 		return err
 	}
-	c.lastTX = BuildFrame(cmd...)
+	c.lastTX = c.buildFrameLocked(cmd...)
 	response, err := c.skycatRequestLocked(ctx, "SET "+setting.name+" "+strings.ToUpper(hex.EncodeToString(data)))
 	if err != nil {
 		return err
@@ -218,7 +239,7 @@ func (c *Client) skycatWriteLocked(ctx context.Context, cmd ...byte) error {
 	if response != "OK" {
 		return fmt.Errorf("unexpected SkyCAT write response %q", response)
 	}
-	c.lastRX = []byte{0xFE, 0xFE, ControllerAddress, RadioAddress, 0xFB, 0xFD}
+	c.lastRX = []byte{0xFE, 0xFE, ControllerAddress, c.profileLocked().address, 0xFB, 0xFD}
 	return nil
 }
 

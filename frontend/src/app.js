@@ -22,6 +22,7 @@ import {
   Exit,
   OpenSatelliteWindow,
   OpenPreampWindow,
+  OpenModLevelWindow,
   SetUIScale,
 } from './wailsjs/go/main/App.js';
 
@@ -368,10 +369,10 @@ async function refresh() {
     }
     $('refreshState').disabled = !status.connected;
     $('satMenuBtn').disabled = status.transport === 'skycat' || activeRadioModel === 'IC-705';
-    $('preampMenuBtn').disabled = !status.connected || (status.transport === 'skycat' && activeRadioModel === 'IC-9700');
-    $('preampMenuBtn').title = status.transport === 'skycat' && activeRadioModel === 'IC-9700'
-      ? '当前 IC-9700 SkyCAT 辅助协议未开放前放命令，请使用 USB/串口 CI-V'
-      : '前放控制';
+    $('preampMenuBtn').disabled = !status.connected;
+    $('preampMenuBtn').title = '前放控制（支持 SkyCAT TCP）';
+    $('modLevelMenuBtn').disabled = !status.connected;
+    $('modLevelMenuBtn').title = 'MOD Input 电平控制（支持 SkyCAT TCP）';
     $('satMenuBtn').title = activeRadioModel === 'IC-705'
       ? '当前 SAT 控制命令仅适配 IC-9700'
       : status.transport === 'skycat'
@@ -692,6 +693,14 @@ $('preampMenuBtn').onclick = async () => {
     await OpenPreampWindow(document.documentElement.dataset.theme || 'day', getUIScale());
   } catch (err) {
     showMessage(`打开前放控制窗口失败：${err?.message || err}`, 'error');
+  }
+};
+
+$('modLevelMenuBtn').onclick = async () => {
+  try {
+    await OpenModLevelWindow(document.documentElement.dataset.theme || 'day', getUIScale());
+  } catch (err) {
+    showMessage(`打开 MOD Level 控制窗口失败：${err?.message || err}`, 'error');
   }
 };
 
