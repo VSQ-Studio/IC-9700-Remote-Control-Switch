@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>前放控制</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="sat.css" />
+  <link rel="stylesheet" href="preamp.css" />
+</head>
+<body class="sat-page preamp-page">
+  <div class="sat-shell preamp-shell">
+    <header class="sat-header">
+      <div class="sat-heading">
+        <div class="sat-kicker">PREAMPLIFIER CONTROL</div>
+        <h1>前放控制</h1>
+      </div>
+      <div class="sat-header-actions">
+        <div id="connectionState" class="sat-state-pill">未连接</div>
+        <button id="refreshBtn" class="sat-topmost-btn">刷新状态</button>
+        <button id="topmostBtn" class="sat-topmost-btn" aria-label="窗口置顶" aria-pressed="false"><span class="pin-icon">⌖</span><span>置顶</span></button>
+      </div>
+    </header>
+
+    <main class="sat-content preamp-content">
+      <section class="sat-card preamp-current-card">
+        <div>
+          <div class="section-caption">当前电台 / 操作频段</div>
+          <div class="preamp-current-line">
+            <strong id="modelLabel">—</strong>
+            <span id="currentBandLabel" class="preamp-band-chip">—</span>
+          </div>
+        </div>
+        <div class="preamp-frequency-block">
+          <span>当前频率</span>
+          <strong id="frequencyValue">—</strong>
+          <small>MHz</small>
+        </div>
+      </section>
+
+      <section id="ic9700Panel" class="preamp-model-panel" hidden>
+        <div class="preamp-section-heading">
+          <div>
+            <div class="section-caption">IC-9700 · THREE BAND FRONT END</div>
+            <h2>三频段前放与偏置</h2>
+          </div>
+          <span class="preamp-protocol">CI-V 16 02 / 1A 05</span>
+        </div>
+
+        <div class="preamp-band-list">
+          <article class="sat-card preamp-band-card" data-band-card="144M">
+            <div class="preamp-band-heading">
+              <div><strong>144 MHz</strong><span>144.000–148.000 MHz</span></div>
+              <span class="preamp-current-tag" data-current-tag="144M">当前频段</span>
+            </div>
+            <div class="preamp-controls-grid">
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">内置前放 P.AMP</span>
+                <strong id="internalState144" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="internal" data-band="144M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">外置前放 EXT-P.AMP</span>
+                <strong id="externalState144" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="external" data-band="144M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell bias-cell">
+                <span class="preamp-control-label">外置前放偏置输出</span>
+                <strong id="biasState144" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="bias" data-band="144M" disabled>开启偏置</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="sat-card preamp-band-card" data-band-card="430M">
+            <div class="preamp-band-heading">
+              <div><strong>430 MHz</strong><span>420.000–450.000 MHz</span></div>
+              <span class="preamp-current-tag" data-current-tag="430M">当前频段</span>
+            </div>
+            <div class="preamp-controls-grid">
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">内置前放 P.AMP</span>
+                <strong id="internalState430" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="internal" data-band="430M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">外置前放 EXT-P.AMP</span>
+                <strong id="externalState430" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="external" data-band="430M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell bias-cell">
+                <span class="preamp-control-label">外置前放偏置输出</span>
+                <strong id="biasState430" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="bias" data-band="430M" disabled>开启偏置</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="sat-card preamp-band-card" data-band-card="1200M">
+            <div class="preamp-band-heading">
+              <div><strong>1200 MHz</strong><span>1240.000–1300.000 MHz</span></div>
+              <span class="preamp-current-tag" data-current-tag="1200M">当前频段</span>
+            </div>
+            <div class="preamp-controls-grid">
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">内置前放 P.AMP</span>
+                <strong id="internalState1200" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="internal" data-band="1200M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell">
+                <span class="preamp-control-label">外置前放 EXT-P.AMP</span>
+                <strong id="externalState1200" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="external" data-band="1200M" disabled>切换</button>
+              </div>
+              <div class="preamp-control-cell bias-cell">
+                <span class="preamp-control-label">外置前放偏置输出</span>
+                <strong id="biasState1200" class="preamp-state-value">—</strong>
+                <button class="preamp-switch" data-control="bias" data-band="1200M" disabled>开启偏置</button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div class="preamp-note">
+          <strong>状态说明：</strong>内置 P.AMP 和 EXT-P.AMP 的 `16 02` 状态对应电台当前操作频段，只有当前频段可读取和切换。外置偏置由 `0093 / 0094 / 0095` 分别读取及控制，三路状态相互独立。切换电台频段后点击刷新，即可操作新的当前频段。
+        </div>
+      </section>
+
+      <section id="ic705Panel" class="preamp-model-panel" hidden>
+        <div class="preamp-section-heading">
+          <div>
+            <div class="section-caption">IC-705 · INTERNAL PREAMPLIFIER</div>
+            <h2>内置前放档位</h2>
+          </div>
+          <span class="preamp-protocol">CI-V 16 02</span>
+        </div>
+        <article class="sat-card ic705-control-card">
+          <div class="ic705-current-summary">
+            <span>当前频段控制规则</span>
+            <strong id="ic705BandRule">—</strong>
+          </div>
+          <div id="ic705Choices" class="ic705-choice-grid">
+            <button class="ic705-choice" data-value="0" disabled><span>OFF</span><small>关闭前放</small></button>
+            <button class="ic705-choice" data-value="1" disabled><span>P.AMP1</span><small>前放档位 1</small></button>
+            <button class="ic705-choice" data-value="2" disabled><span>P.AMP2</span><small>前放档位 2</small></button>
+          </div>
+          <div class="preamp-note" id="ic705BandNote">144 MHz 和 430 MHz 频段仅支持 OFF / ON 两种状态，不提供 P.AMP1 / P.AMP2 档位切换。</div>
+        </article>
+      </section>
+
+      <div id="preampMessage" class="message">连接电台后读取前放状态。</div>
+      <section class="preamp-frames sat-card">
+        <div><span>Last TX</span><code id="lastTX">No data</code></div>
+        <div><span>Last RX</span><code id="lastRX">No data</code></div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="preamp.js"></script>
+</body>
+</html>

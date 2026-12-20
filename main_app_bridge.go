@@ -140,6 +140,10 @@ func (a *App) OpenSatelliteWindow(theme string, scale int) error {
 	return a.backend.OpenSatelliteWindow(theme, scale)
 }
 
+func (a *App) OpenPreampWindow(theme string, scale int) error {
+	return a.backend.OpenPreampWindow(theme, scale)
+}
+
 func (a *App) CheckForUpdates() (backend.UpdateInfo, error) {
 	return a.backend.CheckForUpdates()
 }

@@ -21,6 +21,12 @@ import (
 var assets embed.FS
 
 func main() {
+	if hasArg("--preamp") {
+		if err := runPreampWindow(); err != nil {
+			panic(err)
+		}
+		return
+	}
 	if hasArg("--sat") {
 		if err := runSatelliteWindow(); err != nil {
 			panic(err)
@@ -119,6 +125,117 @@ func runSatelliteWindow() error {
 			WindowIsTranslucent:  false,
 		},
 	})
+}
+
+type PreampShell struct {
+	ctx context.Context
+}
+
+func (s *PreampShell) startup(ctx context.Context) {
+	s.ctx = ctx
+}
+
+func (s *PreampShell) Close() {
+	if s.ctx != nil {
+		runtime.Quit(s.ctx)
+	}
+}
+
+func (s *PreampShell) SetUIScale(scale int) {
+	if scale != 125 {
+		scale = 100
+	}
+	if s.ctx != nil {
+		runtime.WindowSetSize(s.ctx, 900*scale/100, 740*scale/100)
+	}
+}
+
+func runPreampWindow() error {
+	port, token, theme, scale, err := preampArgs()
+	if err != nil {
+		return err
+	}
+	shell := &PreampShell{}
+	handler, err := preampAssetHandler(port, token, theme, scale)
+	if err != nil {
+		return err
+	}
+	return wails.Run(&options.App{
+		Title:         "IC-9700 / IC-705 PREAMP",
+		Width:         900 * scale / 100,
+		Height:        740 * scale / 100,
+		DisableResize: false,
+		StartHidden:   true,
+		AssetsHandler: handler,
+		OnStartup:     shell.startup,
+		OnDomReady: func(ctx context.Context) {
+			runtime.WindowSetTitle(ctx, "IC-9700 / IC-705 PREAMP")
+			runtime.WindowCenter(ctx)
+			runtime.WindowShow(ctx)
+		},
+		Bind: []interface{}{shell},
+		Windows: &windows.Options{
+			WebviewIsTransparent: false,
+			WindowIsTranslucent:  false,
+		},
+	})
+}
+
+func preampAssetHandler(port int, token, theme string, scale int) (http.Handler, error) {
+	dist, err := fs.Sub(assets, "frontend/dist")
+	if err != nil {
+		return nil, fmt.Errorf("open embedded preamp assets: %w", err)
+	}
+	fileServer := http.FileServer(http.FS(dist))
+	configScript := fmt.Sprintf(
+		"<script>window.__PREAMP_CONFIG__={port:%d,token:%s,theme:%s,scale:%d};</script>",
+		port, strconv.Quote(token), strconv.Quote(theme), scale,
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path == "" || path == "index.html" || path == "preamp.html" {
+			data, readErr := fs.ReadFile(dist, "preamp.html")
+			if readErr != nil {
+				http.Error(w, readErr.Error(), http.StatusInternalServerError)
+				return
+			}
+			html := strings.Replace(string(data), "</head>", configScript+"</head>", 1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(html))
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	}), nil
+}
+
+func preampArgs() (int, string, string, int, error) {
+	fs := flag.NewFlagSet("preamp", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	_ = fs.Bool("preamp", false, "run the preamp helper window")
+	port := fs.Int("rpc-port", 0, "main process preamp RPC port")
+	token := fs.String("rpc-token", "", "main process preamp RPC token")
+	theme := fs.String("theme", "day", "UI theme")
+	scale := fs.Int("ui-scale", 100, "UI scale (100 or 125)")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		return 0, "", "", 100, err
+	}
+	if *port <= 0 || *port > 65535 {
+		return 0, "", "", 100, fmt.Errorf("invalid preamp RPC port: %d", *port)
+	}
+	if *token == "" {
+		return 0, "", "", 100, fmt.Errorf("missing preamp RPC token")
+	}
+	if *theme != "dark" {
+		*theme = "day"
+	}
+	if *scale != 125 {
+		*scale = 100
+	}
+	return *port, *token, *theme, *scale, nil
 }
 
 func satelliteAssetHandler(port int, token, theme string, scale int) (http.Handler, error) {

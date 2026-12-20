@@ -705,6 +705,124 @@ func (c *Client) SetWLANOutput(ctx context.Context, output WLANOutput) error {
 	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, profile.wlanOutputSub, byte(output))
 }
 
+// GetPreampSelection reads command 16 / sub-command 02.
+// On IC-9700 the returned bit field is 00..03: bit 0 is the internal P.AMP
+// and bit 1 is the currently selected EXT-P.AMP. On IC-705 the values are
+// 00=OFF, 01=P.AMP1, 02=P.AMP2, except in the 144/430 MHz bands where only
+// 00=OFF and 01=ON are supported.
+func (c *Client) GetPreampSelection(ctx context.Context) (byte, error) {
+	f, err := c.sendRead(ctx, 0x16, 0x02)
+	if err != nil {
+		return 0, err
+	}
+	v, err := parseCommandDataByte(f, 0x16, 0x02, "Preamp")
+	if err != nil {
+		return 0, err
+	}
+	max := byte(0x03)
+	if c.Model() == ModelIC705 {
+		max = 0x02
+		frequency, freqErr := c.GetCurrentFrequency(ctx)
+		if freqErr != nil {
+			return 0, fmt.Errorf("read IC-705 band before validating preamp state: %w", freqErr)
+		}
+		if is144Or430MHz(frequency) {
+			max = 0x01
+		}
+	}
+	if v > max {
+		return 0, fmt.Errorf("unsupported %s preamp value: %02X", c.Model(), v)
+	}
+	return v, nil
+}
+
+// SetPreampSelection writes command 16 / sub-command 02 after validating the
+// model-specific range against the current operating frequency.
+func (c *Client) SetPreampSelection(ctx context.Context, value byte) error {
+	max := byte(0x03)
+	if c.Model() == ModelIC705 {
+		max = 0x02
+		frequency, err := c.GetCurrentFrequency(ctx)
+		if err != nil {
+			return fmt.Errorf("read IC-705 band before setting preamp: %w", err)
+		}
+		if is144Or430MHz(frequency) {
+			max = 0x01
+		}
+	}
+	if value > max {
+		return fmt.Errorf("preamp value %02X is not supported by %s at the current frequency", value, c.Model())
+	}
+	return c.sendSet(ctx, 0x16, 0x02, value)
+}
+
+// GetExternalPreampBias reads one of the IC-9700's three independent
+// External P.AMP bias outputs (CI-V 1A 05 0093/0094/0095).
+func (c *Client) GetExternalPreampBias(ctx context.Context, band string) (bool, error) {
+	if c.Model() != ModelIC9700 {
+		return false, fmt.Errorf("external preamp bias control is only available on IC-9700")
+	}
+	sub, err := externalPreampBiasSubcommand(band)
+	if err != nil {
+		return false, err
+	}
+	f, err := c.sendRead(ctx, 0x1A, 0x05, 0x00, sub)
+	if err != nil {
+		return false, err
+	}
+	value, err := parseWordSettingByte(f, 0x1A, 0x05, 0x00, sub, "External P.AMP bias "+band)
+	if err != nil {
+		return false, err
+	}
+	if value > 0x01 {
+		return false, fmt.Errorf("unsupported External P.AMP bias value for %s: %02X", band, value)
+	}
+	return value == 0x01, nil
+}
+
+// SetExternalPreampBias controls the independent IC-9700 External P.AMP
+// bias output for 144M, 430M, or 1200M.
+func (c *Client) SetExternalPreampBias(ctx context.Context, band string, enabled bool) error {
+	if c.Model() != ModelIC9700 {
+		return fmt.Errorf("external preamp bias control is only available on IC-9700")
+	}
+	sub, err := externalPreampBiasSubcommand(band)
+	if err != nil {
+		return err
+	}
+	value := byte(0x00)
+	if enabled {
+		value = 0x01
+	}
+	return c.sendSet(ctx, 0x1A, 0x05, 0x00, sub, value)
+}
+
+func externalPreampBiasSubcommand(band string) (byte, error) {
+	switch strings.ToUpper(strings.TrimSpace(band)) {
+	case "144", "144M":
+		return 0x93, nil
+	case "430", "430M":
+		return 0x94, nil
+	case "1200", "1200M", "1.2G":
+		return 0x95, nil
+	default:
+		return 0, fmt.Errorf("unsupported external preamp bias band %q", band)
+	}
+}
+
+// is144Or430MHz identifies the IC-705 bands whose preamp selector is a
+// two-state switch. These limits follow the IC-705 CI-V Reference Guide.
+// Is144Or430Band reports whether a frequency falls in the IC-705 bands
+// where CI-V 16/02 exposes only OFF and ON.
+func Is144Or430Band(frequency uint64) bool {
+	return is144Or430MHz(frequency)
+}
+
+func is144Or430MHz(frequency uint64) bool {
+	return (frequency >= 144000000 && frequency <= 148000000) ||
+		(frequency >= 420000000 && frequency <= 450000000)
+}
+
 // GetSatelliteMode reads SET > Function > Satellite Mode.
 // IC-9700 uses command 16, sub-command 5A, with 00=OFF and 01=ON.
 // This is distinct from the 1A/05 settings selectors.
@@ -917,6 +1035,22 @@ func clampInt(value, min, max int) int {
 		return max
 	}
 	return value
+}
+
+func parseWordSettingByte(frame []byte, cmd, sub, high, low byte, label string) (byte, error) {
+	if len(frame) < 10 {
+		return 0, fmt.Errorf("invalid %s response: %s", label, FormatFrame(frame))
+	}
+	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || !isSupportedRadioAddress(frame[3]) {
+		return 0, fmt.Errorf("invalid CI-V address in %s response: %s", label, FormatFrame(frame))
+	}
+	if !bytes.Equal(frame[4:8], []byte{cmd, sub, high, low}) {
+		return 0, fmt.Errorf("unexpected %s response: %s", label, FormatFrame(frame))
+	}
+	if frame[len(frame)-1] != 0xFD {
+		return 0, fmt.Errorf("invalid %s response terminator: %s", label, FormatFrame(frame))
+	}
+	return frame[len(frame)-2], nil
 }
 
 func parseCommandDataByte(frame []byte, cmd, sub byte, label string) (byte, error) {

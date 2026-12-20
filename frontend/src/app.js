@@ -21,6 +21,7 @@ import {
   DownloadAndInstall,
   Exit,
   OpenSatelliteWindow,
+  OpenPreampWindow,
   SetUIScale,
 } from './wailsjs/go/main/App.js';
 
@@ -367,6 +368,10 @@ async function refresh() {
     }
     $('refreshState').disabled = !status.connected;
     $('satMenuBtn').disabled = status.transport === 'skycat' || activeRadioModel === 'IC-705';
+    $('preampMenuBtn').disabled = !status.connected || (status.transport === 'skycat' && activeRadioModel === 'IC-9700');
+    $('preampMenuBtn').title = status.transport === 'skycat' && activeRadioModel === 'IC-9700'
+      ? '当前 IC-9700 SkyCAT 辅助协议未开放前放命令，请使用 USB/串口 CI-V'
+      : '前放控制';
     $('satMenuBtn').title = activeRadioModel === 'IC-705'
       ? '当前 SAT 控制命令仅适配 IC-9700'
       : status.transport === 'skycat'
@@ -679,6 +684,14 @@ $('satMenuBtn').onclick = async () => {
     await OpenSatelliteWindow(document.documentElement.dataset.theme || 'day', getUIScale());
   } catch (err) {
     showMessage(`打开 SAT 窗口失败：${err?.message || err}`, 'error');
+  }
+};
+
+$('preampMenuBtn').onclick = async () => {
+  try {
+    await OpenPreampWindow(document.documentElement.dataset.theme || 'day', getUIScale());
+  } catch (err) {
+    showMessage(`打开前放控制窗口失败：${err?.message || err}`, 'error');
   }
 };
 
