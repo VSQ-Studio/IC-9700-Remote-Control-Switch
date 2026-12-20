@@ -2,13 +2,16 @@ import {
   ListSerialPorts,
   Connect,
   ConnectSkyCAT,
+  ConnectWiFi,
   Disconnect,
   RefreshStatus,
   RefreshRadioAssist,
   SetDataOffInput,
   SetDataInput,
   SetAllLAN,
+  SetAllWLAN,
   SetAllUSB,
+  SetRadioModel,
   SetUSBOutput,
   SetSpeechCompressor,
   SetCompLevel,
@@ -23,11 +26,19 @@ import {
 
 import {
   DEFAULT_SKYCAT_ADDRESS,
+  DEFAULT_WIFI_HOST,
+  DEFAULT_RSBA1_CONTROL_PORT,
+  DEFAULT_RSBA1_SERIAL_PORT,
   isValidSkyCATAddress,
   upgradeConnectionConfig,
+  DEFAULT_RADIO_MODEL,
+  normalizeRadioModel,
+  transportsForModel,
 } from './connection-settings.mjs';
 
-const INPUTS = ['MIC', 'ACC', 'MIC + ACC', 'USB', 'MIC + USB', 'LAN'];
+const INPUTS_IC9700 = ['MIC', 'ACC', 'MIC + ACC', 'USB', 'MIC + USB', 'LAN'];
+const INPUTS_IC705 = ['MIC', 'USB', 'MIC + USB', 'WLAN'];
+let activeRadioModel = DEFAULT_RADIO_MODEL;
 const STORAGE_KEY = 'ic9700-remote-io-connection';
 const THEME_KEY = 'ic9700-remote-io-theme';
 const UI_SCALE_KEY = 'ic9700-remote-io-ui-scale';
@@ -61,14 +72,17 @@ function setConnectionUI(connected, port = '', saved = null) {
     ? `${port} · CI-V`
     : saved?.transport === 'skycat'
       ? `SkyCAT ${saved.address || DEFAULT_SKYCAT_ADDRESS} · 已保存`
-      : saved?.port ? `${saved.port} · ${saved.baud} bps · 已保存` : '未配置端口';
+      : saved?.transport === 'wifi'
+        ? `IC-705 Wi-Fi ${saved.wifiHost || DEFAULT_WIFI_HOST} · 已保存`
+        : saved?.port ? `${saved.port} · ${saved.baud} bps · 已保存` : '未配置端口';
   $('mainConnectBtn').textContent = connected ? '断开连接' : '连接';
 }
 
 function makeChoiceButtons(containerId, setter) {
   const host = $(containerId);
   host.innerHTML = '';
-  for (const value of INPUTS) {
+  const choices = activeRadioModel === 'IC-705' ? INPUTS_IC705 : INPUTS_IC9700;
+  for (const value of choices) {
     const button = document.createElement('button');
     button.className = 'choice-btn';
     button.textContent = value;
@@ -120,8 +134,8 @@ function getSavedConnection() {
   return upgraded;
 }
 
-function saveConnection(port, baud, transport = 'serial', address = DEFAULT_SKYCAT_ADDRESS) {
-  const config = { port, baud, transport, address };
+function saveConnection(port, baud, transport = 'serial', address = DEFAULT_SKYCAT_ADDRESS, model = activeRadioModel, wifi = {}) {
+  const config = { port, baud, transport, address, model: normalizeRadioModel(model), ...wifi };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
   return config;
 }
@@ -147,25 +161,67 @@ async function refreshPorts(selected = '') {
   if (preferred && ports.includes(preferred)) select.value = preferred;
 }
 
+function updateTransportOptions(model, selected = '') {
+  const select = $('transportSelect');
+  const choices = normalizeRadioModel(model) === 'IC-705'
+    ? [
+      ['usb', 'USB CI-V（虚拟 COM）'],
+      ['bluetooth', 'Bluetooth SPP（虚拟 COM）'],
+      ['wifi', 'Wi-Fi（RS-BA1 UDP）'],
+      ['skycat', 'SkyCAT TCP（原始 CI-V）'],
+    ]
+    : [
+      ['serial', '本地 CI-V 串口（原方式）'],
+      ['skycat', 'SkyCAT 独立 TCP 辅助端口'],
+    ];
+  select.innerHTML = '';
+  for (const [value, label] of choices) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  }
+  const preferred = selected || choices[0][0];
+  select.value = choices.some(([value]) => value === preferred && !select.querySelector(`option[value="${value}"]`)?.disabled)
+    ? preferred : choices[0][0];
+  updateTransportFields();
+}
+
 function updateTransportFields() {
-  const skycat = $('transportSelect').value === 'skycat';
-  $('serialConnectionFields').style.display = skycat ? 'none' : 'grid';
-  $('skycatConnectionFields').style.display = skycat ? 'grid' : 'none';
+  const transport = $('transportSelect').value;
+  const serial = ['serial', 'usb', 'bluetooth'].includes(transport);
+  $('serialConnectionFields').style.display = serial ? 'grid' : 'none';
+  $('skycatConnectionFields').style.display = transport === 'skycat' ? 'grid' : 'none';
+  $('wifiConnectionFields').style.display = transport === 'wifi' ? 'grid' : 'none';
+  $('transportHint').textContent = transport === 'bluetooth'
+    ? '请先在 Windows 蓝牙设置中配对 IC-705，再选择配对设备创建的 CI-V 虚拟 COM 端口。'
+    : transport === 'wifi'
+      ? '使用 IC-705 WLAN Remote Settings 的用户名和密码建立 RS-BA1 UDP 会话，仅启用 CI-V 控制数据流。'
+      : transport === 'skycat'
+        ? (activeRadioModel === 'IC-705' ? '通过本机 SkyCAT TCP 端口直接交换完整 CI-V 帧，默认 127.0.0.1:4537。' : '连接现有 SkyCAT 独立 TCP 辅助端口。')
+        : 'USB 与 Bluetooth SPP 均通过 Windows 虚拟 COM 串口传输 CI-V。';
 }
 
 function openConnectDialog(message = '') {
   const saved = getSavedConnection();
   $('connectOverlay').classList.remove('hidden');
-  $('transportSelect').value = saved?.transport === 'skycat' ? 'skycat' : 'serial';
+  const model = normalizeRadioModel(saved?.model);
+  $('modelSelect').value = model;
+  activeRadioModel = model;
+  updateTransportOptions(model, saved?.transport || '');
   $('skycatAddress').value = saved?.address || DEFAULT_SKYCAT_ADDRESS;
+  $('wifiHost').value = saved?.wifiHost || DEFAULT_WIFI_HOST;
+  $('wifiUsername').value = saved?.wifiUsername || '';
+  $('wifiPassword').value = saved?.wifiPassword || '';
+  $('wifiControlPort').value = String(saved?.wifiControlPort || DEFAULT_RSBA1_CONTROL_PORT);
+  $('wifiSerialPort').value = String(saved?.wifiSerialPort || DEFAULT_RSBA1_SERIAL_PORT);
   $('baudSelect').value = String(saved?.baud || 115200);
-  updateTransportFields();
   $('connectDialogMessage').textContent = message || '选择端口和波特率后点击“保存”。保存后请手动点击主界面的“连接”。';
   // RS-BA1 virtual COM enumeration can take time; do not enumerate serial
   // ports merely because the SkyCAT TCP dialog was opened.
-  if ($('transportSelect').value === 'serial') {
+  if (['serial', 'usb', 'bluetooth'].includes($('transportSelect').value)) {
     refreshPorts(saved?.port).catch((err) => {
-      if ($('transportSelect').value === 'serial')
+      if (['serial', 'usb', 'bluetooth'].includes($('transportSelect').value))
         $('connectDialogMessage').textContent = `串口扫描失败：${err?.message || err}`;
     });
   }
@@ -177,17 +233,37 @@ function closeConnectDialog() {
 
 async function attemptConnectFromSaved() {
   const saved = getSavedConnection();
-  if (!saved || (saved.transport !== 'skycat' && !saved.port)) {
-    openConnectDialog('请先配置串口或 SkyCAT TCP 地址。');
+  if (!saved || (!['skycat', 'wifi'].includes(saved.transport) && !saved.port)) {
+    openConnectDialog('请先配置 USB / Bluetooth 串口、IC-705 Wi-Fi 或 SkyCAT TCP。');
     return false;
   }
   try {
+    const model = normalizeRadioModel(saved.model);
+    await SetRadioModel(model);
     const isSkyCAT = saved.transport === 'skycat';
-    showMessage(`正在连接 ${isSkyCAT ? saved.address : saved.port}…`);
+    const isWiFi = saved.transport === 'wifi';
+    if (isWiFi) {
+      if (model !== 'IC-705') throw new Error('RS-BA1 Wi-Fi is only available for IC-705');
+      if (!saved.wifiUsername || !saved.wifiPassword) {
+        openConnectDialog('请填写 IC-705 WLAN Remote Settings 中的用户名和密码。');
+        return false;
+      }
+    }
+    showMessage(`正在连接 ${isSkyCAT ? saved.address : isWiFi ? saved.wifiHost : saved.port}…`);
     if (isSkyCAT) await ConnectSkyCAT(saved.address || DEFAULT_SKYCAT_ADDRESS);
+    else if (isWiFi) await ConnectWiFi(
+      saved.wifiHost || DEFAULT_WIFI_HOST,
+      saved.wifiUsername,
+      saved.wifiPassword,
+      Number(saved.wifiControlPort || DEFAULT_RSBA1_CONTROL_PORT),
+      Number(saved.wifiSerialPort || DEFAULT_RSBA1_SERIAL_PORT),
+    );
     else await Connect(saved.port, Number(saved.baud || 115200));
     // Connection success should not wait on serial CI-V queries.
-    setConnectionUI(true, isSkyCAT ? `SkyCAT ${saved.address || DEFAULT_SKYCAT_ADDRESS}` : saved.port, saved);
+    const detail = isSkyCAT ? `SkyCAT ${saved.address || DEFAULT_SKYCAT_ADDRESS}`
+      : isWiFi ? `IC-705 Wi-Fi ${saved.wifiHost || DEFAULT_WIFI_HOST}`
+        : `${saved.transport === 'bluetooth' ? 'Bluetooth' : 'USB'} ${saved.port}`;
+    setConnectionUI(true, detail, saved);
     showMessage('连接成功，正在读取电台设置…', 'ok');
     void refreshAll().then(() => {
       showMessage('电台状态读取完成', 'ok');
@@ -290,10 +366,12 @@ async function refresh() {
       button.disabled = !status.connected;
     }
     $('refreshState').disabled = !status.connected;
-    $('satMenuBtn').disabled = status.transport === 'skycat';
-    $('satMenuBtn').title = status.transport === 'skycat'
-      ? 'SkyCAT 辅助端口不允许修改卫星 VFO 或模式，请使用 SkyRoof'
-      : '卫星控制';
+    $('satMenuBtn').disabled = status.transport === 'skycat' || activeRadioModel === 'IC-705';
+    $('satMenuBtn').title = activeRadioModel === 'IC-705'
+      ? '当前 SAT 控制命令仅适配 IC-9700'
+      : status.transport === 'skycat'
+        ? 'SkyCAT 辅助端口不允许修改卫星 VFO 或模式，请使用 SkyRoof'
+        : '卫星控制';
     if (!status.connected) {
       setAssistState(null);
     }
@@ -429,11 +507,24 @@ $('cancelConnectBtn').onclick = closeConnectDialog;
 $('connectOverlay').addEventListener('click', (event) => {
   if (event.target === $('connectOverlay')) closeConnectDialog();
 });
+$('modelSelect').onchange = () => {
+  if (connectedInUI) {
+    $('modelSelect').value = activeRadioModel;
+    showMessage('请先断开当前电台连接，再切换型号。', 'error');
+    return;
+  }
+  activeRadioModel = normalizeRadioModel($('modelSelect').value);
+  updateTransportOptions(activeRadioModel);
+  makeChoiceButtons('dataOffButtons', SetDataOffInput);
+  makeChoiceButtons('dataButtons', SetDataInput);
+  $('setLanBtn').style.display = activeRadioModel === 'IC-9700' ? '' : 'none';
+  $('setWlanBtn').style.display = activeRadioModel === 'IC-705' ? '' : 'none';
+};
 $('transportSelect').onchange = () => {
   updateTransportFields();
-  if ($('transportSelect').value === 'serial') {
+  if (['serial', 'usb', 'bluetooth'].includes($('transportSelect').value)) {
     refreshPorts($('portSelect').value).catch((err) => {
-      if ($('transportSelect').value === 'serial')
+      if (['serial', 'usb', 'bluetooth'].includes($('transportSelect').value))
         $('connectDialogMessage').textContent = `串口扫描失败：${err?.message || err}`;
     });
   }
@@ -445,8 +536,14 @@ $('applyConnectBtn').onclick = async () => {
   const port = $('portSelect').value;
   const baud = Number($('baudSelect').value);
   const transport = $('transportSelect').value;
+  const model = normalizeRadioModel($('modelSelect').value);
   const address = $('skycatAddress').value.trim() || DEFAULT_SKYCAT_ADDRESS;
-  if (transport === 'serial' && !port) {
+  const wifiHost = $('wifiHost').value.trim() || DEFAULT_WIFI_HOST;
+  const wifiUsername = $('wifiUsername').value.trim();
+  const wifiPassword = $('wifiPassword').value;
+  const wifiControlPort = Number($('wifiControlPort').value || DEFAULT_RSBA1_CONTROL_PORT);
+  const wifiSerialPort = Number($('wifiSerialPort').value || DEFAULT_RSBA1_SERIAL_PORT);
+  if (['serial', 'usb', 'bluetooth'].includes(transport) && !port) {
     $('connectDialogMessage').textContent = '请先选择有效串口。';
     return;
   }
@@ -454,15 +551,28 @@ $('applyConnectBtn').onclick = async () => {
     $('connectDialogMessage').textContent = '请输入有效的本机 SkyCAT 地址，如 127.0.0.1:4537。';
     return;
   }
+  if (transport === 'wifi' && model !== 'IC-705') {
+    $('connectDialogMessage').textContent = 'RS-BA1 Wi-Fi 仅适用于 IC-705。';
+    return;
+  }
+  if (transport === 'wifi' && (!wifiHost || !wifiUsername || !wifiPassword ||
+      !Number.isInteger(wifiControlPort) || wifiControlPort < 1 || wifiControlPort > 65535 ||
+      !Number.isInteger(wifiSerialPort) || wifiSerialPort < 1 || wifiSerialPort > 65535)) {
+    $('connectDialogMessage').textContent = '请填写有效的电台地址、RS-BA1 用户名、密码及 UDP 端口。';
+    return;
+  }
   try {
     $('applyConnectBtn').disabled = true;
     $('connectDialogMessage').textContent = '正在保存连接设置…';
-    const saved = saveConnection(port, baud, transport, address);
+    const wifi = transport === 'wifi' ? { wifiHost, wifiUsername, wifiPassword, wifiControlPort, wifiSerialPort } : {};
+    const saved = saveConnection(port, baud, transport, address, model, wifi);
     closeConnectDialog();
     // Saving config is a local operation; never await radio readback here.
     showMessage(transport === 'skycat'
-      ? `已保存 SkyCAT 独立端口 ${address}，请手动点击“连接”`
-      : `端口配置已保存：${port} · ${baud} bps，请手动点击“连接”`, 'ok');
+      ? `已保存 SkyCAT CI-V TCP 地址 ${address}，请手动点击“连接”`
+      : transport === 'wifi'
+        ? `已保存 IC-705 Wi-Fi / RS-BA1 配置 ${wifiHost}，请手动点击“连接”`
+        : `已保存 ${model} ${transport.toUpperCase()} 配置：${port} · ${baud} bps，请手动点击“连接”`, 'ok');
     if (!$('connectionLamp').classList.contains('online'))
       setConnectionUI(false, '', saved);
   } catch (err) {
@@ -502,6 +612,11 @@ $('setLanBtn').onclick = () => perform(async () => {
   await SetAllLAN();
   await refreshAll();
 }, '设置 LAN');
+$('setWlanBtn').onclick = () => perform(async () => {
+  await requireConnected();
+  await SetAllWLAN();
+  await refreshAll();
+}, '设置 WLAN');
 $('setUsbBtn').onclick = () => perform(async () => {
   await requireConnected();
   await SetAllUSB();
@@ -598,10 +713,21 @@ $('updateBtn').onclick = async () => {
 
 makeChoiceButtons('dataOffButtons', SetDataOffInput);
 makeChoiceButtons('dataButtons', SetDataInput);
+$('setWlanBtn').style.display = 'none';
 applyTheme(localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'day');
 applyUIScale(getUIScale());
 
 const savedOnStartup = getSavedConnection();
+if (savedOnStartup) {
+  activeRadioModel = normalizeRadioModel(savedOnStartup.model);
+  void SetRadioModel(activeRadioModel).catch(() => {});
+  if (activeRadioModel === 'IC-705') {
+    $('setLanBtn').style.display = 'none';
+    $('setWlanBtn').style.display = '';
+    makeChoiceButtons('dataOffButtons', SetDataOffInput);
+    makeChoiceButtons('dataButtons', SetDataInput);
+  }
+}
 if (savedOnStartup?.transport !== 'skycat')
   void refreshPorts(savedOnStartup?.port).catch(() => {});
 void refresh().catch(() => {});

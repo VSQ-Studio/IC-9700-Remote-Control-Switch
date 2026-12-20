@@ -44,12 +44,24 @@ func (a *App) ListSerialPorts() ([]string, error) {
 	return a.backend.ListSerialPorts()
 }
 
+func (a *App) SetRadioModel(model string) error {
+	return a.backend.SetRadioModel(model)
+}
+
+func (a *App) GetRadioModel() string {
+	return a.backend.GetRadioModel()
+}
+
 func (a *App) Connect(port string, baud int) error {
 	return a.backend.Connect(port, baud)
 }
 
 func (a *App) ConnectSkyCAT(address string) error {
 	return a.backend.ConnectSkyCAT(address)
+}
+
+func (a *App) ConnectWiFi(host, username, password string, controlPort, serialPort int) error {
+	return a.backend.ConnectWiFi(host, username, password, controlPort, serialPort)
 }
 
 func (a *App) Disconnect() error {
@@ -90,6 +102,10 @@ func (a *App) SetDataInput(value string) error {
 
 func (a *App) SetAllLAN() error {
 	return a.backend.SetAllLAN()
+}
+
+func (a *App) SetAllWLAN() error {
+	return a.backend.SetAllWLAN()
 }
 
 func (a *App) SetAllUSB() error {

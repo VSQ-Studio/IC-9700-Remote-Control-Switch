@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// The dedicated SkyCAT port is deliberately NOT the generic rigctl port.
-// It only accepts these exact setting selectors. In particular, CI-V 07,
-// 03/05, 04/06, PTT, SAT mode writes and arbitrary passthrough are forbidden.
+// The IC-9700 dedicated SkyCAT port is deliberately NOT the generic rigctl
+// port. Its legacy ASCII bridge accepts only these setting selectors. IC-705
+// uses the raw CI-V TCP path below and does not use this allowlist.
 type skycatSetting struct {
 	name     string
 	selector []byte
@@ -58,6 +58,10 @@ func (c *Client) IsSkyCAT() bool {
 // ConnectSkyCAT creates a single auxiliary TCP client on a loopback-only port.
 // It never opens or duplicates RS-BA1's virtual COM device.
 func (c *Client) ConnectSkyCAT(addr string) error {
+	model := c.Model()
+	if model != ModelIC9700 && model != ModelIC705 {
+		return fmt.Errorf("SkyCAT CI-V transport is not supported for %s", model)
+	}
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil {
 		return fmt.Errorf("SkyCAT address must be host:port: %w", err)
@@ -77,15 +81,31 @@ func (c *Client) ConnectSkyCAT(addr string) error {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.port != nil { _ = c.port.Close(); c.port = nil }
-	if c.skycatConn != nil { _ = c.skycatConn.Close() }
+	if c.port != nil {
+		_ = c.port.Close()
+		c.port = nil
+	}
+	if c.skycatConn != nil {
+		_ = c.skycatConn.Close()
+	}
 	c.skycatConn = conn
-	c.skycatReader = bufio.NewReader(conn)
 	c.skycatAddr = net.JoinHostPort(host, port)
 	c.portName = ""
 	c.lastTX, c.lastRX = nil, nil
-	// Confirm that this is the restricted Switch API, not the ordinary CAT
-	// 4532 listener (which could otherwise appear successfully connected).
+	if c.wifi != nil {
+		_ = c.wifi.Disconnect()
+		c.wifi = nil
+	}
+	if model == ModelIC705 {
+		// IC-705 uses an unmodified CI-V byte stream over this dedicated TCP
+		// socket. It deliberately does not use the IC-9700 Switch ASCII API.
+		c.skycatRawCIV = true
+		c.skycatReader = nil
+		return nil
+	}
+	c.skycatRawCIV = false
+	c.skycatReader = bufio.NewReader(conn)
+	// The IC-9700 retains the existing restricted SkyCAT auxiliary API.
 	reply, err := c.skycatRequestLocked(context.Background(), "PING")
 	if err != nil || reply != "PONG" {
 		_ = conn.Close()
@@ -98,20 +118,29 @@ func (c *Client) ConnectSkyCAT(addr string) error {
 }
 
 func (c *Client) closeSkyCATLocked() {
-	if c.skycatConn != nil { _ = c.skycatConn.Close() }
+	if c.skycatConn != nil {
+		_ = c.skycatConn.Close()
+	}
 	c.skycatConn = nil
 	c.skycatReader = nil
 	c.skycatAddr = ""
+	c.skycatRawCIV = false
 }
 
 func (c *Client) skycatRequestLocked(ctx context.Context, request string) (string, error) {
-	if c.skycatConn == nil { return "", errors.New("SkyCAT not connected") }
+	if c.skycatConn == nil {
+		return "", errors.New("SkyCAT not connected")
+	}
 	// SkyCAT may be waiting behind Doppler/CAT commands before a 1.5s
 	// radio query begins. Do not time out earlier than the server itself.
-	deadline := time.Now().Add(3500*time.Millisecond)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) { deadline = d }
+	deadline := time.Now().Add(3500 * time.Millisecond)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	conn := c.skycatConn
-	if err := conn.SetDeadline(deadline); err != nil { return "", err }
+	if err := conn.SetDeadline(deadline); err != nil {
+		return "", err
+	}
 	// Capture the socket before I/O: errors may clear the client's pointer
 	// while deadline cleanup is still deferred.
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
@@ -127,17 +156,30 @@ func (c *Client) skycatRequestLocked(ctx context.Context, request string) (strin
 		return "", fmt.Errorf("SkyCAT response: %w (connection reset to avoid stale replies)", err)
 	}
 	response = strings.TrimSpace(response)
-	if strings.HasPrefix(response, "ERR ") { return "", fmt.Errorf("SkyCAT: %s", response) }
+	if strings.HasPrefix(response, "ERR ") {
+		return "", fmt.Errorf("SkyCAT: %s", response)
+	}
 	return response, nil
 }
 
 func (c *Client) skycatReadLocked(ctx context.Context, cmd ...byte) ([]byte, error) {
+	if c.skycatRawCIV {
+		return c.skycatRawExchangeLocked(ctx, c.buildFrameLocked(cmd...), func(frame []byte) bool {
+			return isResponseForAddress(frame, c.profileLocked().address, cmd...) || isNGForAddress(frame, c.profileLocked().address)
+		})
+	}
 	setting, _, err := skycatMatch(cmd, false)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	c.lastTX = BuildFrame(cmd...)
 	response, err := c.skycatRequestLocked(ctx, "GET "+setting.name)
-	if err != nil { return nil, err }
-	if !strings.HasPrefix(response, "VALUE ") { return nil, fmt.Errorf("unexpected SkyCAT response %q", response) }
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(response, "VALUE ") {
+		return nil, fmt.Errorf("unexpected SkyCAT response %q", response)
+	}
 	data, err := hex.DecodeString(strings.TrimPrefix(response, "VALUE "))
 	if err != nil || len(data) != setting.size {
 		return nil, fmt.Errorf("invalid SkyCAT %s readback: %q", setting.name, response)
@@ -152,12 +194,85 @@ func (c *Client) skycatReadLocked(ctx context.Context, cmd ...byte) ([]byte, err
 }
 
 func (c *Client) skycatWriteLocked(ctx context.Context, cmd ...byte) error {
+	if c.skycatRawCIV {
+		frame, err := c.skycatRawExchangeLocked(ctx, c.buildFrameLocked(cmd...), func(frame []byte) bool {
+			return isACKForAddress(frame, c.profileLocked().address) || isNGForAddress(frame, c.profileLocked().address)
+		})
+		if err != nil {
+			return err
+		}
+		if isNGForAddress(frame, c.profileLocked().address) {
+			return errors.New("radio returned NG")
+		}
+		return nil
+	}
 	setting, data, err := skycatMatch(cmd, true)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	c.lastTX = BuildFrame(cmd...)
 	response, err := c.skycatRequestLocked(ctx, "SET "+setting.name+" "+strings.ToUpper(hex.EncodeToString(data)))
-	if err != nil { return err }
-	if response != "OK" { return fmt.Errorf("unexpected SkyCAT write response %q", response) }
+	if err != nil {
+		return err
+	}
+	if response != "OK" {
+		return fmt.Errorf("unexpected SkyCAT write response %q", response)
+	}
 	c.lastRX = []byte{0xFE, 0xFE, ControllerAddress, RadioAddress, 0xFB, 0xFD}
 	return nil
+}
+
+// skycatRawExchangeLocked sends a complete CI-V frame and extracts the matching
+// reply from the TCP byte stream. The caller holds Client.mu for the full
+// request/reply transaction, preventing interleaved CI-V commands.
+func (c *Client) skycatRawExchangeLocked(ctx context.Context, request []byte, match func([]byte) bool) ([]byte, error) {
+	if c.skycatConn == nil || !c.skycatRawCIV {
+		return nil, errors.New("SkyCAT raw CI-V connection is not active")
+	}
+	conn := c.skycatConn
+	deadline := time.Now().Add(c.readTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		c.closeSkyCATLocked()
+		return nil, err
+	}
+	if n, err := conn.Write(request); err != nil || n != len(request) {
+		c.closeSkyCATLocked()
+		if err == nil {
+			err = errors.New("short TCP write")
+		}
+		return nil, fmt.Errorf("SkyCAT CI-V write: %w", err)
+	}
+	var rx bytes.Buffer
+	buf := make([]byte, 512)
+	for {
+		select {
+		case <-ctx.Done():
+			c.closeSkyCATLocked()
+			return nil, fmt.Errorf("SkyCAT CI-V request canceled; connection closed to avoid stale replies: %w", ctx.Err())
+		default:
+		}
+		n, err := conn.Read(buf)
+		if n > 0 {
+			_, _ = rx.Write(buf[:n])
+			if rx.Len() > 8192 {
+				c.closeSkyCATLocked()
+				return nil, errors.New("SkyCAT CI-V receive buffer exceeded 8 KiB")
+			}
+			for _, frame := range ExtractFrames(rx.Bytes()) {
+				if match(frame) {
+					c.lastTX = append([]byte(nil), request...)
+					c.lastRX = append([]byte(nil), frame...)
+					_ = conn.SetDeadline(time.Time{})
+					return frame, nil
+				}
+			}
+		}
+		if err != nil {
+			c.closeSkyCATLocked()
+			return nil, fmt.Errorf("SkyCAT CI-V response: %w (connection closed to avoid stale replies; received % X)", err, rx.Bytes())
+		}
+	}
 }

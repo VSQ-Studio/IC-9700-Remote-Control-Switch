@@ -57,6 +57,7 @@
 
           <div class="quick-actions">
             <button id="setLanBtn" class="wide-action lan-action">LAN</button>
+            <button id="setWlanBtn" class="wide-action lan-action" style="display:none">WLAN</button>
             <button id="setUsbBtn" class="wide-action usb-action">USB</button>
           </div>
         </section>
@@ -180,11 +181,16 @@
       <section class="settings-section connection-settings-section">
         <div class="settings-section-title">连接配置</div>
       <label class="field" style="margin-top:12px">
-        <span>连接方式</span>
-        <select id="transportSelect">
-          <option value="serial">本地 CI-V 串口（原方式）</option>
-          <option value="skycat">SkyCAT 独立 TCP 辅助端口</option>
+        <span>电台型号</span>
+        <select id="modelSelect">
+          <option value="IC-9700">Icom IC-9700</option>
+          <option value="IC-705">Icom IC-705</option>
         </select>
+      </label>
+      <label class="field" style="margin-top:12px">
+        <span>连接方式</span>
+        <select id="transportSelect"></select>
+        <small class="field-hint" id="transportHint">请选择电台对应的连接接口。</small>
       </label>
       <div class="form-grid" id="serialConnectionFields">
         <label class="field">
@@ -211,6 +217,29 @@
         <input id="skycatAddress" type="text" value="127.0.0.1:4537"
           placeholder="127.0.0.1:4537" spellcheck="false" />
       </label>
+      <div class="form-grid" id="wifiConnectionFields" style="margin-top:10px;display:none">
+        <label class="field">
+          <span>IC-705 Wi-Fi 地址</span>
+          <input id="wifiHost" type="text" value="192.168.59.1" placeholder="192.168.59.1 或电台 IP" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>RS-BA1 用户名</span>
+          <input id="wifiUsername" type="text" autocomplete="username" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>RS-BA1 密码</span>
+          <input id="wifiPassword" type="password" autocomplete="current-password" />
+        </label>
+        <label class="field">
+          <span>控制 UDP 端口</span>
+          <input id="wifiControlPort" type="number" min="1" max="65535" value="50001" />
+        </label>
+        <label class="field">
+          <span>CI-V 数据 UDP 端口</span>
+          <input id="wifiSerialPort" type="number" min="1" max="65535" value="50002" />
+        </label>
+        <small class="field-hint">用户名和密码保存在本机应用设置中。IC-705 需开启 WLAN Remote Settings 的 Network Control。</small>
+      </div>
       </section>
 
       <div id="connectDialogMessage" class="dialog-message">选择端口和波特率后点击“保存”。保存后请手动点击主界面的“连接”。</div>

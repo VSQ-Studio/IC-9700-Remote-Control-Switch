@@ -4,6 +4,8 @@ import {
   DEFAULT_SKYCAT_ADDRESS,
   isValidSkyCATAddress,
   upgradeConnectionConfig,
+  normalizeRadioModel,
+  transportsForModel,
 } from '../src/connection-settings.mjs';
 
 test('accepts real loopback addresses and port 4537', () => {
@@ -19,6 +21,30 @@ test('rejects non-loopback, missing or invalid ports', () => {
     'localhost:-1', 'localhost', '127.0.0.1:4537/path']) {
     assert.equal(isValidSkyCATAddress(value), false, value);
   }
+});
+
+test('model selection normalizes unknown models to IC-9700 and exposes model transports', () => {
+  assert.equal(normalizeRadioModel('IC-705'), 'IC-705');
+  assert.equal(normalizeRadioModel('unknown'), 'IC-9700');
+  assert.deepEqual(transportsForModel('IC-705'), ['usb', 'bluetooth', 'wifi', 'skycat']);
+  assert.deepEqual(transportsForModel('IC-9700'), ['serial', 'skycat']);
+});
+
+test('migrates old connection configuration while preserving model and COM settings', () => {
+  const oldSerial = { transport: 'serial', port: 'COM8', baud: 115200 };
+  assert.equal(upgradeConnectionConfig(oldSerial), oldSerial);
+  const bluetooth = { model: 'IC-705', transport: 'bluetooth', port: 'COM9', baud: 115200 };
+  assert.equal(upgradeConnectionConfig(bluetooth), bluetooth);
+});
+
+test('preserves IC-705 Wi-Fi connection settings', () => {
+  const wifi = {
+    model: 'IC-705', transport: 'wifi', wifiHost: '192.168.59.1',
+    wifiUsername: 'remote', wifiPassword: 'secret',
+    wifiControlPort: 50001, wifiSerialPort: 50002,
+  };
+  assert.equal(upgradeConnectionConfig(wifi), wifi);
+  assert.deepEqual(transportsForModel('IC-705'), ['usb', 'bluetooth', 'wifi', 'skycat']);
 });
 
 test('migrates only old SkyCAT default 4536 without overwriting custom port', () => {

@@ -1,11 +1,31 @@
 # IC-9700 Remote IO
 
-用于通过 CI-V 控制 Icom IC-9700 的紧凑型 Windows 工作台。
+用于通过 CI-V 控制 Icom IC-9700 和 IC-705 的紧凑型 Windows 工作台。
+
+## IC-705 双机型兼容与连接方式
+
+当前工程保留 IC-9700 原有串口与 SkyCAT ASCII 辅助协议，并增加 IC-705 专用配置：CI-V 地址 `A4`、DATA OFF MOD / DATA MOD、USB AF/IF 与 WLAN AF/IF 命令选择器。IC-705 的 USB 与 Bluetooth SPP 通过 Windows 虚拟 COM 端口连接。
+
+### IC-705 Wi-Fi（RS-BA1）
+
+Wi-Fi 连接使用 IC-705 内置 WLAN Remote Control 协议，网络部分为 RS-BA1 UDP 会话。设置弹窗需要填写电台 IP、WLAN Remote Settings 的用户名和密码，默认 UDP 端口为控制 `50001`、CI-V 串口数据 `50002`、音频 `50003`。使用 IC-705 自建接入点时默认地址为 `192.168.59.1`；使用路由器时请填写电台在局域网中获得的 IP。
+
+连接前请在 IC-705 的 `SET > WLAN Set > Remote Settings` 中开启 `Network Control`，确认用户名、密码及 UDP 端口与应用配置一致。应用会建立控制、串口和 RS-BA1 音频会话以符合该协议的会话协商要求；音频数据只在网络层接收并丢弃，软件不启用音频播放或发送功能。所有电台设置读取与修改通过 RS-BA1 串口数据通道传送 IC-705 CI-V 帧。
+
+RS-BA1 属于 Icom 专用网络协议。本项目按公开的逆向协议实现完成报文封装、认证、会话心跳、重传及 CI-V 数据帧转发。实际无线连接仍需在 IC-705 上验证，建议先在稳定的局域网环境中测试。
+
+### IC-705 SkyCAT TCP
+
+IC-705 SkyCAT 连接通过 TCP 字节流直接发送和接收完整 CI-V 帧，例如请求帧 `FE FE A4 E0 ... FD`，读取回复 `FE FE E0 A4 ... FD`，写入确认 `FE FE E0 A4 FB FD`。该模式不发送 IC-9700 专用的 `PING/GET/SET` 文本命令。SkyCAT 侧需要提供原始 CI-V TCP 转发端点；如果服务端目前只支持旧版 ASCII 辅助协议，需要先启用或增加原始 CI-V 转发。
+
+IC-9700 的 SkyCAT 连接保持原有 `PING/GET/SET` 辅助协议与命令白名单，SAT VFO、频率和模式等高频控制仍由 SkyRoof 负责。两个型号的 CI-V 地址和命令选择器由各自型号配置管理。
+
+IC-705 的 SAT 控制入口仍会被禁用，因为当前 SAT 窗口使用 IC-9700 专有的 Satellite Mode / D0-D1 命令流程。
 
 ## 当前功能
 
 - 顶部功能栏：退出、连接、SAT
-- 连接配置独立弹窗：串口、波特率、刷新串口
+- 连接配置独立弹窗：串口、波特率、IC-705 Wi-Fi、SkyCAT TCP
 - 保存最近一次串口配置；主界面连接按钮可一键连接
 - 未配置或连接失败时自动打开连接配置并提示修改
 - 主界面使用连接按钮 + 状态指示灯显示连接状态
@@ -48,7 +68,6 @@ wails build
 
 前端资源位于 `frontend/src`；Wails 生成的绑定会由构建流程复制到 `frontend/dist/wailsjs`。
 
-
 ### SAT 独立窗口
 
 顶部 **SAT** 会启动一个真正独立的顶层窗口，可自由拖出主窗口范围，并与主窗口同时操作。由于当前工程采用 Wails v2，SAT 窗口由同一 EXE 启动第二个窗口实例；串口/CI-V 始终只由主实例持有，SAT 实例通过带随机令牌的 `127.0.0.1` 本机 RPC 请求主实例执行卫星控制，从而避免两个进程同时打开同一个串口。关闭主窗口时 SAT 窗口及本机 RPC 会一并结束。
@@ -67,11 +86,7 @@ wails build
 3. Remote Control Switch 选择 **SkyCAT TCP**，填写
    `127.0.0.1:4537`，保存后点击连接。
 
-该端口**不同于标准 rigctl 4532**，专门提供 DATA OFF/DATA MOD
-输入源、USB AF/IF 输出、压缩器、COMP LEVEL、CW 速度及
-RF POWER 的读取和设置。SAT 模式仅可读，**SkyCAT TCP 下的
-SAT 窗口、MAIN/SUB VFO、频率和模式修改被禁用**：这些操作仍由
-SkyRoof 负责，以避免 Doppler 和卫星模式冲突。
+该端口**不同于标准 rigctl 4532**。IC-9700 使用受限的 ASCII `PING/GET/SET` 辅助协议读取和设置 DATA 输入源、USB AF/IF 输出、压缩器、COMP LEVEL、CW 速度及 RF POWER；IC-705 模式使用原始 CI-V TCP 字节流，传送 A4 地址的 CI-V 命令和响应。SAT 模式仅可读，**SkyCAT TCP 下的 SAT 窗口、MAIN/SUB VFO、频率和模式修改被禁用**：这些操作仍由 SkyRoof 负责，以避免 Doppler 和卫星模式冲突。
 
 原串口连接仍然可用。新连接不会占用第二个 COM，也不会
 增加 RS-BA1 LAN 会话，但所有命令最终仍与 SkyRoof 共用 SkyCAT

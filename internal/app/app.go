@@ -86,6 +86,16 @@ func (a *App) ListSerialPorts() ([]string, error) {
 	return ports, nil
 }
 
+func (a *App) SetRadioModel(model string) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	return a.civ.SetModel(civ.RadioModel(model))
+}
+
+func (a *App) GetRadioModel() string {
+	return string(a.civ.Model())
+}
+
 func (a *App) Connect(port string, baud int) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -104,6 +114,18 @@ func (a *App) ConnectSkyCAT(address string) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 	if err := a.civ.ConnectSkyCAT(address); err != nil {
+		return err
+	}
+	a.invalidateSatelliteCache()
+	return nil
+}
+
+// ConnectWiFi establishes an IC-705 RS-BA1 WLAN session and uses its UDP
+// serial stream as the transport for the existing CI-V command layer.
+func (a *App) ConnectWiFi(host, username, password string, controlPort, serialPort int) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if err := a.civ.ConnectWiFi(host, username, password, controlPort, serialPort); err != nil {
 		return err
 	}
 	a.invalidateSatelliteCache()
@@ -129,6 +151,8 @@ func (a *App) RefreshStatus() Status {
 	}
 	if a.civ.IsSkyCAT() {
 		status.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		status.Transport = "wifi"
 	} else {
 		status.Transport = "serial"
 	}
@@ -165,7 +189,7 @@ func (a *App) RefreshStatus() Status {
 	// The SAT window is intentionally disabled on the dedicated SkyCAT port.
 	// Do not waste a fourth CI-V read every 5 seconds for a value that the
 	// auxiliary UI cannot act on; leave VFO/SAT ownership with SkyRoof.
-	if !a.civ.IsSkyCAT() {
+	if !a.civ.IsSkyCAT() && a.civ.Model() == civ.ModelIC9700 {
 		if v, err := a.civ.GetSatelliteMode(ctx); err != nil {
 			if status.Error == "" {
 				status.Error = err.Error()
@@ -264,8 +288,13 @@ func (a *App) SetDataInput(value string) error {
 func (a *App) SetAllLAN() error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
-
 	return a.civ.SetAllLAN(a.civContext())
+}
+
+func (a *App) SetAllWLAN() error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	return a.civ.SetAllWLAN(a.civContext())
 }
 
 func (a *App) SetAllUSB() error {
@@ -349,6 +378,8 @@ func parseRadioMode(value string) (civ.RadioMode, error) {
 		return civ.ModeRTTY, nil
 	case "FM":
 		return civ.ModeFM, nil
+	case "WFM":
+		return civ.ModeWFM, nil
 	case "CW-R":
 		return civ.ModeCWR, nil
 	case "RTTY-R":
@@ -370,6 +401,9 @@ func (a *App) GetSatelliteStatus() (SatelliteStatus, error) {
 
 func (a *App) readSatelliteStateLocked(ctx context.Context) (SatelliteStatus, error) {
 	var status SatelliteStatus
+	if a.civ.Model() != civ.ModelIC9700 {
+		return status, fmt.Errorf("the current SAT control window uses IC-9700-specific commands and is unavailable on IC-705")
+	}
 	if a.civ.IsSkyCAT() {
 		return status, fmt.Errorf("SkyCAT auxiliary connection is read-only for satellite state; SkyRoof owns VFO selection")
 	}
@@ -427,6 +461,9 @@ func (a *App) readSatelliteStateLocked(ctx context.Context) (SatelliteStatus, er
 func (a *App) SetSatelliteMode(enabled bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT mode control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits satellite mode changes; use SkyRoof")
 	}
@@ -454,6 +491,9 @@ func (a *App) SetSatelliteMode(enabled bool) error {
 func (a *App) SetSatelliteFrequency(side string, hz uint64) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT frequency control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits frequency changes; use SkyRoof")
 	}
@@ -486,6 +526,9 @@ func (a *App) SetSatelliteFrequency(side string, hz uint64) error {
 func (a *App) SetSatelliteOperatingMode(side string, mode string) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT operating mode control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits mode changes; use SkyRoof")
 	}
@@ -522,6 +565,9 @@ func (a *App) SetUIScale(scale int) error {
 }
 
 func (a *App) OpenSatelliteWindow(theme string, scale int) error {
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("the current SAT control window is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("Satellite controls remain in SkyRoof when using SkyCAT TCP")
 	}
@@ -639,6 +685,8 @@ func parseInput(value string) (civ.ModInput, error) {
 		return civ.ModMICUSB, nil
 	case "LAN":
 		return civ.ModLAN, nil
+	case "WLAN":
+		return civ.ModWLAN, nil
 	default:
 		return 0, fmt.Errorf("invalid audio input: %s", value)
 	}
