@@ -54,3 +54,18 @@ html[data-theme="dark"] .ic705-choice.selected { color: #c2f3ff; }
   .preamp-selection-grid, .preamp-bias-grid { grid-template-columns: 1fr; }
   .preamp-section-heading { align-items: flex-start; flex-direction: column; }
 }
+
+/* Allow the preamp controls to reflow on high-DPI / compact windows. */
+.preamp-summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.preamp-selection-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
+.preamp-bias-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.ic705-choice-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+.preamp-selection-item, .preamp-bias-card { min-width: 0; }
+@media (max-width: 760px) {
+  .preamp-summary { grid-template-columns: minmax(0, 1fr); }
+  .preamp-summary-note { grid-column: auto; }
+  .preamp-selection-grid, .preamp-bias-grid, .ic705-choice-grid { grid-template-columns: minmax(0, 1fr); }
+  .preamp-selection-item, .preamp-bias-card { grid-template-columns: minmax(0, 1fr); }
+  .preamp-toggle { width: 100%; }
+  .preamp-protocol { white-space: normal; }
+}

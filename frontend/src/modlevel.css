@@ -41,3 +41,19 @@ html, body.modlevel-page { overflow: auto; }
   .modlevel-hint { grid-column: 1 / -1; }
   .modlevel-controls { grid-template-columns: 1fr; }
 }
+
+/* MOD Level cards reflow with the actual CSS viewport width. */
+.modlevel-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+.modlevel-controls {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+.modlevel-control, .modlevel-section-heading { min-width: 0; }
+.modlevel-range-label { white-space: normal; text-align: right; }
+@media (max-width: 760px) {
+  .modlevel-summary, .modlevel-controls { grid-template-columns: minmax(0, 1fr); }
+  .modlevel-hint { grid-column: auto; }
+  .modlevel-section-heading { align-items: flex-start; flex-direction: column; }
+  .modlevel-value { font-size: 17px; }
+}

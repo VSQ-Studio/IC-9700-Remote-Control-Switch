@@ -456,11 +456,13 @@ function applyUIScale(scale, persist = true) {
   const inversePercent = 10000 / safeScale;
   const shell = document.querySelector('.app-shell');
   if (shell) {
-    // Scale the full layout while reserving the reciprocal CSS width so the
-    // content grows with the native window instead of overflowing it.
-    shell.style.width = `${inversePercent}%`;
-    shell.style.marginInline = '0';
-    shell.style.zoom = `${safeScale}%`;
+    // Keep the shell at the full available width. A reciprocal width here
+    // caused a large unused strip on the right on some Windows DPI settings.
+    // WebView2 already applies the OS display scale to CSS pixels; this zoom
+    // is only the optional application-level preference selected by the user.
+    shell.style.width = '100%';
+    shell.style.marginInline = 'auto';
+    shell.style.zoom = safeScale === 100 ? '' : `${safeScale}%`;
   }
   const overlay = $('connectOverlay');
   if (overlay) {

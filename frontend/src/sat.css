@@ -180,3 +180,26 @@ html[data-theme="dark"] .field input:disabled, html[data-theme="dark"] .field se
   .vfo-card { padding: 9px 14px; }
   .field input, .field select { height: 35px; }
 }
+
+/* Responsive header and cards for reduced effective viewport sizes. */
+.sat-header {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.sat-heading { flex: 1 1 220px; }
+.sat-header-actions { flex-wrap: wrap; min-width: 0; }
+.sat-content, .sat-card, .vfo-grid { min-width: 0; }
+.vfo-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); }
+@media (max-width: 760px) {
+  .sat-shell { grid-template-rows: auto 1fr; }
+  .sat-header { padding: 12px 14px; }
+  .sat-header-actions { justify-content: flex-start; }
+  .sat-content { padding: 9px 12px 12px; }
+  .vfo-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 640px) {
+  .sat-shell { grid-template-rows: auto 1fr; }
+  .sat-header { padding-top: 8px; padding-bottom: 8px; }
+  .sat-content { gap: 7px; padding-top: 7px; }
+}
