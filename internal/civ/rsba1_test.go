@@ -1,10 +1,13 @@
 package civ
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,7 +173,7 @@ func TestRSBA1PasscodeEncoding(t *testing.T) {
 	}
 }
 
-func TestIC705SkyCATUsesRawCIVTCPFrames(t *testing.T) {
+func TestIC705SkyCATUsesRestrictedASCIIAuxiliaryProtocol(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -185,50 +188,32 @@ func TestIC705SkyCATUsesRawCIVTCPFrames(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		readFrame := func() ([]byte, error) {
-			var frame []byte
-			for len(frame) < 128 {
-				b := make([]byte, 1)
-				n, err := conn.Read(b)
-				if err != nil {
-					return nil, err
-				}
-				if n == 1 {
-					frame = append(frame, b[0])
-					if b[0] == 0xFD {
-						return frame, nil
-					}
-				}
-			}
-			return nil, net.ErrClosed
-		}
 
-		request, err := readFrame()
-		if err != nil {
-			serverErr <- err
-			return
+		reader := bufio.NewReader(conn)
+		steps := []struct {
+			request  string
+			response string
+		}{
+			{request: "PING", response: "PONG"},
+			{request: "GET DATA_OFF", response: "VALUE 03"},
+			{request: "SET DATA_OFF 00", response: "OK"},
 		}
-		wantRead := []byte{0xFE, 0xFE, 0xA4, 0xE0, 0x1A, 0x05, 0x01, 0x18, 0xFD}
-		if !bytes.Equal(request, wantRead) {
-			serverErr <- errUnexpectedFrame{got: request, want: wantRead}
-			return
+		for _, step := range steps {
+			line, readErr := reader.ReadString('\n')
+			if readErr != nil {
+				serverErr <- readErr
+				return
+			}
+			if request := strings.TrimSpace(line); request != step.request {
+				serverErr <- fmt.Errorf("unexpected SkyCAT request: got %q, want %q", request, step.request)
+				return
+			}
+			if _, writeErr := fmt.Fprintln(conn, step.response); writeErr != nil {
+				serverErr <- writeErr
+				return
+			}
 		}
-		if _, err := conn.Write([]byte{0xFE, 0xFE, 0xE0, 0xA4, 0x1A, 0x05, 0x01, 0x18, 0x03, 0xFD}); err != nil {
-			serverErr <- err
-			return
-		}
-		request, err = readFrame()
-		if err != nil {
-			serverErr <- err
-			return
-		}
-		wantWrite := []byte{0xFE, 0xFE, 0xA4, 0xE0, 0x1A, 0x05, 0x01, 0x18, 0x00, 0xFD}
-		if !bytes.Equal(request, wantWrite) {
-			serverErr <- errUnexpectedFrame{got: request, want: wantWrite}
-			return
-		}
-		_, err = conn.Write([]byte{0xFE, 0xFE, 0xE0, 0xA4, 0xFB, 0xFD})
-		serverErr <- err
+		serverErr <- nil
 	}()
 
 	client := NewClient()
@@ -240,7 +225,7 @@ func TestIC705SkyCATUsesRawCIVTCPFrames(t *testing.T) {
 	}
 	value, err := client.GetDataOffModInput(context.Background())
 	if err != nil || value != ModWLAN {
-		t.Fatalf("IC-705 raw SkyCAT read: value=%v err=%v", value, err)
+		t.Fatalf("IC-705 SkyCAT read: value=%v err=%v", value, err)
 	}
 	if err := client.SetDataOffModInput(context.Background(), ModMIC); err != nil {
 		t.Fatal(err)
@@ -251,19 +236,11 @@ func TestIC705SkyCATUsesRawCIVTCPFrames(t *testing.T) {
 	if err := <-serverErr; err != nil {
 		t.Fatal(err)
 	}
+
 	tx, rx := client.LastFrames()
 	if tx != "FE FE A4 E0 1A 05 01 18 00 FD" || rx != "FE FE E0 A4 FB FD" {
 		t.Fatalf("last CI-V frames not retained: TX=%q RX=%q", tx, rx)
 	}
-}
-
-type errUnexpectedFrame struct {
-	got  []byte
-	want []byte
-}
-
-func (e errUnexpectedFrame) Error() string {
-	return "unexpected CI-V frame: got " + FormatFrame(e.got) + ", want " + FormatFrame(e.want)
 }
 
 func minInt(a, b int) int {
