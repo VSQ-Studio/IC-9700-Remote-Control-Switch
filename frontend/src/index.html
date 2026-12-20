@@ -30,6 +30,8 @@
         <button id="exitBtn" class="menu-btn danger">退出</button>
         <button id="connectMenuBtn" class="menu-btn">设置</button>
         <button id="satMenuBtn" class="menu-btn sat">SAT</button>
+        <button id="preampMenuBtn" class="menu-btn preamp">前放</button>
+        <button id="modLevelMenuBtn" class="menu-btn modlevel">MOD Level</button>
         <button id="updateBtn" class="menu-btn update" title="检查更新">更新</button>
         <button id="themeBtn" class="menu-btn theme" title="切换昼/夜模式">☀</button>
       </nav>
@@ -41,7 +43,6 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">AUDIO INPUT</div>
-              <div class="panel-subtitle">DATA 输入</div>
             </div>
             <div class="state-cluster">
               <div id="dataOffState" class="state-pill unknown">—</div>
@@ -57,6 +58,7 @@
 
           <div class="quick-actions">
             <button id="setLanBtn" class="wide-action lan-action">LAN</button>
+            <button id="setWlanBtn" class="wide-action lan-action" style="display:none">WLAN</button>
             <button id="setUsbBtn" class="wide-action usb-action">USB</button>
           </div>
         </section>
@@ -65,7 +67,6 @@
           <div class="panel-head">
             <div>
               <div class="panel-title">USB AUDIO</div>
-              <div class="panel-subtitle">输出选择</div>
             </div>
             <div id="usbState" class="state-pill unknown">—</div>
           </div>
@@ -81,7 +82,6 @@
             </button>
           </div>
 
-          <div class="small-note">可直接切换 USB 音频输出类型</div>
         </section>
       </section>
 
@@ -89,7 +89,6 @@
         <div class="panel-head">
           <div>
             <div class="panel-title">RADIO ASSIST</div>
-            <div class="panel-subtitle">话音压缩 · CW 拍发 · RF 功率</div>
           </div>
           <div class="state-pill unknown" id="assistStatePill">—</div>
         </div>
@@ -108,7 +107,6 @@
                 <button id="compLevelPlusBtn" class="step-btn" aria-label="提高话音压缩 level">+</button>
               </div>
             </div>
-            <div class="assist-note">COMP LEVEL 0–10</div>
           </section>
 
           <section class="assist-control">
@@ -116,11 +114,10 @@
               <span class="assist-title">CW keying speed</span>
               <strong id="cwSpeedValue" class="assist-value">— WPM</strong>
             </div>
-            <div id="cwSpeedWheelZone" class="slider-wheel-zone" title="悬停后滚动鼠标滚轮调整速度">
+            <div id="cwSpeedWheelZone" class="slider-wheel-zone" >
               <input id="cwSpeedSlider" type="range" min="6" max="48" step="1" value="6" aria-label="CW keying speed" />
               <div class="slider-scale"><span>6</span><span>48 WPM</span></div>
             </div>
-            <div class="assist-note">6–48 WPM · 滚轮 ±1 WPM</div>
           </section>
 
           <section class="assist-control">
@@ -128,11 +125,10 @@
               <span class="assist-title">RF power</span>
               <strong id="rfPowerValue" class="assist-value">—%</strong>
             </div>
-            <div id="rfPowerWheelZone" class="slider-wheel-zone" title="悬停后滚动鼠标滚轮调整功率">
+            <div id="rfPowerWheelZone" class="slider-wheel-zone" >
               <input id="rfPowerSlider" type="range" min="0" max="100" step="1" value="0" aria-label="RF power" />
               <div class="slider-scale"><span>0%</span><span>100%</span></div>
             </div>
-            <div class="assist-note">0–100% · 滚轮 ±1%</div>
           </section>
         </div>
       </section>
@@ -141,7 +137,6 @@
         <div class="telemetry-head">
           <div class="telemetry-heading">
             <div class="panel-title">COMMUNICATION</div>
-            <div class="panel-subtitle">CI-V 通讯记录</div>
           </div>
           <button id="refreshState" class="secondary small">读取状态</button>
         </div>
@@ -173,18 +168,21 @@
             <option value="100">100%</option>
             <option value="125">125%</option>
           </select>
-          <small class="field-hint">切换后立即生效，并自动保存。</small>
         </label>
       </section>
 
       <section class="settings-section connection-settings-section">
         <div class="settings-section-title">连接配置</div>
       <label class="field" style="margin-top:12px">
-        <span>连接方式</span>
-        <select id="transportSelect">
-          <option value="serial">本地 CI-V 串口（原方式）</option>
-          <option value="skycat">SkyCAT 独立 TCP 辅助端口</option>
+        <span>电台型号</span>
+        <select id="modelSelect">
+          <option value="IC-9700">Icom IC-9700</option>
+          <option value="IC-705">Icom IC-705</option>
         </select>
+      </label>
+      <label class="field" style="margin-top:12px">
+        <span>连接方式</span>
+        <select id="transportSelect"></select>
       </label>
       <div class="form-grid" id="serialConnectionFields">
         <label class="field">
@@ -211,6 +209,28 @@
         <input id="skycatAddress" type="text" value="127.0.0.1:4537"
           placeholder="127.0.0.1:4537" spellcheck="false" />
       </label>
+      <div class="form-grid" id="wifiConnectionFields" style="margin-top:10px;display:none">
+        <label class="field">
+          <span>IC-705 Wi-Fi 地址</span>
+          <input id="wifiHost" type="text" value="192.168.59.1" placeholder="192.168.59.1 或电台 IP" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>RS-BA1 用户名</span>
+          <input id="wifiUsername" type="text" autocomplete="username" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>RS-BA1 密码</span>
+          <input id="wifiPassword" type="password" autocomplete="current-password" />
+        </label>
+        <label class="field">
+          <span>控制 UDP 端口</span>
+          <input id="wifiControlPort" type="number" min="1" max="65535" value="50001" />
+        </label>
+        <label class="field">
+          <span>CI-V 数据 UDP 端口</span>
+          <input id="wifiSerialPort" type="number" min="1" max="65535" value="50002" />
+        </label>
+      </div>
       </section>
 
       <div id="connectDialogMessage" class="dialog-message">选择端口和波特率后点击“保存”。保存后请手动点击主界面的“连接”。</div>

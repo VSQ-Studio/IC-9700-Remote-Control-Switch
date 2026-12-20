@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>前放控制</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="sat.css" />
+  <link rel="stylesheet" href="preamp.css" />
+</head>
+<body class="sat-page preamp-page">
+  <div class="sat-shell preamp-shell">
+    <header class="sat-header">
+      <div class="sat-heading">
+        <div class="sat-kicker">PREAMPLIFIER CONTROL</div>
+        <h1>前放控制</h1>
+      </div>
+      <div class="sat-header-actions">
+        <div id="connectionState" class="sat-state-pill">未连接</div>
+        <button id="refreshBtn" class="sat-topmost-btn">刷新</button>
+        <button id="topmostBtn" class="sat-topmost-btn" aria-label="窗口置顶" aria-pressed="false"><span class="pin-icon">⌖</span><span>置顶</span></button>
+      </div>
+    </header>
+
+    <main class="sat-content preamp-content">
+      <div class="preamp-meta">
+        <strong id="modelLabel">—</strong>
+        <span id="transportLabel">—</span>
+      </div>
+
+      <section id="ic9700Panel" class="preamp-model-panel" hidden>
+        <div class="preamp-control-list">
+          <div class="preamp-row">
+            <strong class="preamp-row-label">前放开关</strong>
+            <div class="preamp-row-controls">
+              <button id="internalToggle" class="preamp-toggle assist-toggle" data-control="internal" disabled aria-pressed="false">
+                <span class="preamp-toggle-label">内置</span>
+                <span class="assist-state unknown">—</span>
+              </button>
+              <button id="externalToggle" class="preamp-toggle assist-toggle" data-control="external" disabled aria-pressed="false">
+                <span class="preamp-toggle-label">外置</span>
+                <span class="assist-state unknown">—</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="preamp-group-title">外置前放</div>
+        <div class="preamp-control-list">
+          <div class="preamp-row">
+            <strong class="preamp-row-label">144M</strong>
+            <button class="preamp-toggle assist-toggle bias-toggle" data-control="bias" data-band="144M" disabled aria-pressed="false" aria-label="144M 外置前放">
+              <span class="assist-state unknown">—</span>
+            </button>
+          </div>
+          <div class="preamp-row">
+            <strong class="preamp-row-label">430M</strong>
+            <button class="preamp-toggle assist-toggle bias-toggle" data-control="bias" data-band="430M" disabled aria-pressed="false" aria-label="430M 外置前放">
+              <span class="assist-state unknown">—</span>
+            </button>
+          </div>
+          <div class="preamp-row">
+            <strong class="preamp-row-label">1.2G</strong>
+            <button class="preamp-toggle assist-toggle bias-toggle" data-control="bias" data-band="1200M" disabled aria-pressed="false" aria-label="1.2G 外置前放">
+              <span class="assist-state unknown">—</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="ic705Panel" class="preamp-model-panel" hidden>
+        <div class="preamp-control-list">
+          <div class="preamp-row">
+            <strong class="preamp-row-label">前放开关</strong>
+            <div class="preamp-row-controls ic705-choice-grid">
+              <button class="ic705-choice" data-value="0" disabled>OFF</button>
+              <button class="ic705-choice" data-value="1" disabled>P.AMP1 / ON</button>
+              <button class="ic705-choice" data-value="2" disabled>P.AMP2</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div id="preampMessage" class="message" aria-live="polite"></div>
+    </main>
+  </div>
+  <script type="module" src="preamp.js"></script>
+</body>
+</html>

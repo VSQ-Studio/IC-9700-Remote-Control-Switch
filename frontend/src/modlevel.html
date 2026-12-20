@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>MOD Level 控制</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="sat.css" />
+  <link rel="stylesheet" href="modlevel.css" />
+</head>
+<body class="sat-page modlevel-page">
+  <div class="sat-shell modlevel-shell">
+    <header class="sat-header">
+      <div class="sat-heading">
+        <div class="sat-kicker">MOD INPUT LEVEL</div>
+        <h1>MOD Level</h1>
+      </div>
+      <div class="sat-header-actions">
+        <div id="connectionState" class="sat-state-pill">未连接</div>
+        <button id="refreshBtn" class="sat-topmost-btn">刷新</button>
+        <button id="topmostBtn" class="sat-topmost-btn" aria-label="窗口置顶" aria-pressed="false"><span class="pin-icon">⌖</span><span>置顶</span></button>
+      </div>
+    </header>
+
+    <main class="sat-content modlevel-content">
+      <div class="modlevel-meta">
+        <strong id="modelLabel">—</strong>
+        <span id="transportLabel">—</span>
+      </div>
+      <section class="modlevel-panel">
+        <h2 class="modlevel-title">调制输入电平</h2>
+        <div id="modLevelControls" class="modlevel-controls"></div>
+      </section>
+      <div id="modLevelMessage" class="message" aria-live="polite"></div>
+    </main>
+  </div>
+  <script type="module" src="modlevel.js"></script>
+</body>
+</html>

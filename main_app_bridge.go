@@ -44,12 +44,24 @@ func (a *App) ListSerialPorts() ([]string, error) {
 	return a.backend.ListSerialPorts()
 }
 
+func (a *App) SetRadioModel(model string) error {
+	return a.backend.SetRadioModel(model)
+}
+
+func (a *App) GetRadioModel() string {
+	return a.backend.GetRadioModel()
+}
+
 func (a *App) Connect(port string, baud int) error {
 	return a.backend.Connect(port, baud)
 }
 
 func (a *App) ConnectSkyCAT(address string) error {
 	return a.backend.ConnectSkyCAT(address)
+}
+
+func (a *App) ConnectWiFi(host, username, password string, controlPort, serialPort int) error {
+	return a.backend.ConnectWiFi(host, username, password, controlPort, serialPort)
 }
 
 func (a *App) Disconnect() error {
@@ -92,6 +104,10 @@ func (a *App) SetAllLAN() error {
 	return a.backend.SetAllLAN()
 }
 
+func (a *App) SetAllWLAN() error {
+	return a.backend.SetAllWLAN()
+}
+
 func (a *App) SetAllUSB() error {
 	return a.backend.SetAllUSB()
 }
@@ -122,6 +138,14 @@ func (a *App) SetSatelliteOperatingMode(side string, mode string) error {
 
 func (a *App) OpenSatelliteWindow(theme string, scale int) error {
 	return a.backend.OpenSatelliteWindow(theme, scale)
+}
+
+func (a *App) OpenPreampWindow(theme string, scale int) error {
+	return a.backend.OpenPreampWindow(theme, scale)
+}
+
+func (a *App) OpenModLevelWindow(theme string, scale int) error {
+	return a.backend.OpenModLevelWindow(theme, scale)
 }
 
 func (a *App) CheckForUpdates() (backend.UpdateInfo, error) {

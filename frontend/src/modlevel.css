@@ -1,0 +1,58 @@
+html, body.modlevel-page { overflow: auto; }
+.modlevel-shell {
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  grid-template-rows: auto 1fr;
+}
+.modlevel-content { gap: 8px; align-content: start; }
+.modlevel-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 0 2px 7px;
+  border-bottom: 1px solid var(--sat-border);
+}
+.modlevel-meta strong { color: var(--sat-text); font-size: 14px; font-weight: 900; }
+.modlevel-meta span { color: var(--sat-muted); font-size: 11px; font-weight: 700; }
+.modlevel-panel { display: grid; gap: 7px; min-width: 0; }
+.modlevel-title { margin: 0 2px; color: var(--sat-text); font-size: 13px; font-weight: 900; }
+.modlevel-controls {
+  overflow: hidden;
+  border: 1px solid var(--sat-border);
+  border-radius: 10px;
+  background: var(--sat-panel);
+}
+.modlevel-control {
+  display: grid;
+  grid-template-columns: minmax(74px, .38fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 7px 12px;
+}
+.modlevel-control + .modlevel-control { border-top: 1px solid var(--sat-border); }
+.modlevel-control-title { min-width: 0; color: var(--sat-text); font-size: 12px; font-weight: 900; }
+.modlevel-slider-zone { min-width: 0; padding: 4px 1px; }
+.modlevel-slider-zone input[type="range"] { display: block; width: 100%; accent-color: var(--sat-cyan); cursor: pointer; }
+.modlevel-value {
+  min-width: 48px;
+  color: var(--sat-muted);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 13px;
+  font-weight: 900;
+  text-align: right;
+  white-space: nowrap;
+}
+.modlevel-value.known { color: var(--sat-text); }
+.modlevel-control input:disabled { opacity: .4; cursor: default; }
+#modLevelMessage:empty { display: none; }
+#modLevelMessage { min-height: 28px; padding: 5px 9px; font-size: 10px; }
+@media (max-width: 460px) {
+  .modlevel-control { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding-inline: 9px; }
+  .modlevel-slider-zone { grid-column: 1 / -1; grid-row: 2; }
+  .modlevel-value { grid-column: 2; grid-row: 1; }
+}

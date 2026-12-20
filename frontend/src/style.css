@@ -81,6 +81,7 @@ h1 { margin: 1px 0 0; font-size: 20px; letter-spacing: -.02em; }
 }
 .menu-btn:hover { border-color: var(--cyan); box-shadow: 0 6px 16px rgba(91, 206, 250, .11); }
 .menu-btn.sat { border-color: rgba(91, 206, 250, .45); color: #1583ac; }
+.menu-btn.preamp, .menu-btn.modlevel { border-color: rgba(91, 206, 250, .45); color: #1583ac; }
 .menu-btn.update { color: #1583ac; }
 .menu-btn.theme { min-width: 38px; padding: 0; }
 .menu-btn.danger:hover { border-color: rgba(245, 169, 184, .78); color: var(--danger); }
@@ -389,4 +390,99 @@ input[type="range"]::-webkit-slider-thumb { width: 17px; height: 17px; margin-to
   .status-strip { width: auto; min-width: 220px; max-width: 300px; }
   .grid-two { grid-template-columns: 1fr; }
   .radio-assist-grid { grid-template-columns: 1fr; }
+}
+
+/* DPI-aware responsive workstation layout.
+   WebView2 already maps CSS pixels to the Windows display scale. These
+   breakpoints respond to the resulting CSS viewport instead of applying a
+   second, automatic DPI multiplier. */
+html, body {
+  width: 100%;
+  min-width: 0;
+}
+body {
+  overflow-x: auto;
+  overflow-y: auto;
+}
+.app-shell {
+  width: 100%;
+  max-width: 1520px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: clamp(12px, 1.6vw, 24px) clamp(12px, 2vw, 28px) 22px;
+}
+.topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 18px;
+  min-width: 0;
+}
+.brand-block {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  min-width: 0;
+}
+.title-block { flex: 0 0 auto; }
+.status-strip {
+  flex: 1 1 280px;
+  width: auto;
+  min-width: 0;
+  max-width: 440px;
+  margin: 0;
+}
+.top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 7px;
+}
+.menu-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.content, .grid-two, .panel, .radio-assist-grid, .telemetry-grid {
+  min-width: 0;
+}
+.grid-two {
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
+}
+.radio-assist-grid {
+  grid-template-columns: minmax(0, 1.12fr) repeat(2, minmax(0, 1fr));
+}
+.telemetry-heading { flex-wrap: wrap; }
+.assist-control, .frame-card { min-width: 0; }
+code { overflow-wrap: anywhere; }
+
+/* At common high-DPI effective widths, give navigation its own row. */
+@media (max-width: 1240px) {
+  .topbar { grid-template-columns: minmax(0, 1fr); }
+  .brand-block { width: 100%; }
+  .status-strip { max-width: none; }
+  .top-actions { justify-content: flex-start; }
+}
+@media (max-width: 960px) {
+  .app-shell { padding: 12px 14px 18px; }
+  .grid-two { grid-template-columns: minmax(0, 1fr); }
+  .radio-assist-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .status-strip { flex-basis: 260px; }
+}
+@media (max-width: 760px) {
+  .brand-block { align-items: flex-start; }
+  .status-strip { flex-basis: 100%; }
+  .top-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); width: 100%; }
+  .menu-btn { width: 100%; min-width: 0; }
+  .radio-assist-grid { grid-template-columns: minmax(0, 1fr); }
+  .telemetry-grid { grid-template-columns: minmax(0, 1fr); }
+  .telemetry-head { align-items: flex-start; flex-wrap: wrap; }
+  .panel { padding: 13px; }
+}
+@media (max-height: 720px) and (min-width: 961px) {
+  .app-shell { padding-top: 10px; padding-bottom: 12px; }
+  .content { gap: 7px; padding-top: 8px; }
+  .panel { padding: 12px; }
+  .output-btn { min-height: 96px; }
+  .radio-assist { padding-top: 9px; padding-bottom: 9px; }
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -18,9 +19,53 @@ type App struct {
 	civ        *civ.Client
 	ctx        context.Context
 	satellite  *SatelliteWindowService
+	preamp     *PreampWindowService
+	modLevel   *ModLevelWindowService
 	satStateMu sync.RWMutex
 	satState   SatelliteStatus
 	satStateOK bool
+}
+
+type PreampBandStatus struct {
+	Band        string `json:"band"`
+	Range       string `json:"range"`
+	BiasKnown   bool   `json:"biasKnown"`
+	BiasEnabled bool   `json:"biasEnabled"`
+}
+
+type PreampWindowState struct {
+	Connected       bool               `json:"connected"`
+	Model           string             `json:"model"`
+	Port            string             `json:"port"`
+	Transport       string             `json:"transport"`
+	PreampValue     int                `json:"preampValue"`
+	PreampKnown     bool               `json:"preampKnown"`
+	InternalEnabled bool               `json:"internalEnabled"`
+	ExternalEnabled bool               `json:"externalEnabled"`
+	ExternalKnown   bool               `json:"externalKnown"`
+	Bands           []PreampBandStatus `json:"bands"`
+	Error           string             `json:"error"`
+	LastTX          string             `json:"lastTX"`
+	LastRX          string             `json:"lastRX"`
+}
+
+type ModLevelItem struct {
+	Input string `json:"input"`
+	Label string `json:"label"`
+	Level int    `json:"level"`
+	Raw   int    `json:"raw"`
+	Known bool   `json:"known"`
+}
+
+type ModLevelWindowState struct {
+	Connected bool           `json:"connected"`
+	Model     string         `json:"model"`
+	Port      string         `json:"port"`
+	Transport string         `json:"transport"`
+	Levels    []ModLevelItem `json:"levels"`
+	Error     string         `json:"error"`
+	LastTX    string         `json:"lastTX"`
+	LastRX    string         `json:"lastRX"`
 }
 
 type SatelliteStatus struct {
@@ -58,7 +103,12 @@ type RadioAssistStatus struct {
 }
 
 func NewApp() *App {
-	return &App{civ: civ.NewClient(), satellite: NewSatelliteWindowService()}
+	return &App{
+		civ:       civ.NewClient(),
+		satellite: NewSatelliteWindowService(),
+		preamp:    NewPreampWindowService(),
+		modLevel:  NewModLevelWindowService(),
+	}
 }
 
 func (a *App) Startup(ctx context.Context) {
@@ -69,6 +119,8 @@ func (a *App) Startup(ctx context.Context) {
 
 func (a *App) Shutdown(_ context.Context) {
 	a.satellite.Stop()
+	a.preamp.Stop()
+	a.modLevel.Stop()
 	_ = a.civ.Disconnect()
 }
 
@@ -84,6 +136,16 @@ func (a *App) ListSerialPorts() ([]string, error) {
 		return ports[i] < ports[j]
 	})
 	return ports, nil
+}
+
+func (a *App) SetRadioModel(model string) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	return a.civ.SetModel(civ.RadioModel(model))
+}
+
+func (a *App) GetRadioModel() string {
+	return string(a.civ.Model())
 }
 
 func (a *App) Connect(port string, baud int) error {
@@ -110,6 +172,18 @@ func (a *App) ConnectSkyCAT(address string) error {
 	return nil
 }
 
+// ConnectWiFi establishes an IC-705 RS-BA1 WLAN session and uses its UDP
+// serial stream as the transport for the existing CI-V command layer.
+func (a *App) ConnectWiFi(host, username, password string, controlPort, serialPort int) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if err := a.civ.ConnectWiFi(host, username, password, controlPort, serialPort); err != nil {
+		return err
+	}
+	a.invalidateSatelliteCache()
+	return nil
+}
+
 func (a *App) Disconnect() error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -129,6 +203,8 @@ func (a *App) RefreshStatus() Status {
 	}
 	if a.civ.IsSkyCAT() {
 		status.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		status.Transport = "wifi"
 	} else {
 		status.Transport = "serial"
 	}
@@ -165,7 +241,7 @@ func (a *App) RefreshStatus() Status {
 	// The SAT window is intentionally disabled on the dedicated SkyCAT port.
 	// Do not waste a fourth CI-V read every 5 seconds for a value that the
 	// auxiliary UI cannot act on; leave VFO/SAT ownership with SkyRoof.
-	if !a.civ.IsSkyCAT() {
+	if !a.civ.IsSkyCAT() && a.civ.Model() == civ.ModelIC9700 {
 		if v, err := a.civ.GetSatelliteMode(ctx); err != nil {
 			if status.Error == "" {
 				status.Error = err.Error()
@@ -264,8 +340,13 @@ func (a *App) SetDataInput(value string) error {
 func (a *App) SetAllLAN() error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
-
 	return a.civ.SetAllLAN(a.civContext())
+}
+
+func (a *App) SetAllWLAN() error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	return a.civ.SetAllWLAN(a.civContext())
 }
 
 func (a *App) SetAllUSB() error {
@@ -349,6 +430,8 @@ func parseRadioMode(value string) (civ.RadioMode, error) {
 		return civ.ModeRTTY, nil
 	case "FM":
 		return civ.ModeFM, nil
+	case "WFM":
+		return civ.ModeWFM, nil
 	case "CW-R":
 		return civ.ModeCWR, nil
 	case "RTTY-R":
@@ -370,6 +453,9 @@ func (a *App) GetSatelliteStatus() (SatelliteStatus, error) {
 
 func (a *App) readSatelliteStateLocked(ctx context.Context) (SatelliteStatus, error) {
 	var status SatelliteStatus
+	if a.civ.Model() != civ.ModelIC9700 {
+		return status, fmt.Errorf("the current SAT control window uses IC-9700-specific commands and is unavailable on IC-705")
+	}
 	if a.civ.IsSkyCAT() {
 		return status, fmt.Errorf("SkyCAT auxiliary connection is read-only for satellite state; SkyRoof owns VFO selection")
 	}
@@ -427,6 +513,9 @@ func (a *App) readSatelliteStateLocked(ctx context.Context) (SatelliteStatus, er
 func (a *App) SetSatelliteMode(enabled bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT mode control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits satellite mode changes; use SkyRoof")
 	}
@@ -454,6 +543,9 @@ func (a *App) SetSatelliteMode(enabled bool) error {
 func (a *App) SetSatelliteFrequency(side string, hz uint64) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT frequency control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits frequency changes; use SkyRoof")
 	}
@@ -486,6 +578,9 @@ func (a *App) SetSatelliteFrequency(side string, hz uint64) error {
 func (a *App) SetSatelliteOperatingMode(side string, mode string) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("SAT operating mode control is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("SkyCAT auxiliary port prohibits mode changes; use SkyRoof")
 	}
@@ -516,12 +611,251 @@ func (a *App) SetSatelliteOperatingMode(side string, mode string) error {
 	return nil
 }
 
+// OpenPreampWindow opens the model-aware preamp control panel for both radios.
+func (a *App) OpenPreampWindow(theme string, scale int) error {
+	return a.preamp.Start(a, theme, scale)
+}
+
+// GetPreampWindowState returns the selected model's control layout while
+// disconnected. Radio values remain unknown until a live connection is read.
+func (a *App) GetPreampWindowState() PreampWindowState {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+
+	model := a.civ.Model()
+	state := PreampWindowState{
+		Connected:   a.civ.Connected(),
+		Model:       string(model),
+		Port:        a.civ.PortName(),
+		Transport:   "serial",
+		PreampValue: -1,
+	}
+	if a.civ.IsSkyCAT() {
+		state.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		state.Transport = "wifi"
+	}
+	if model == civ.ModelIC9700 {
+		state.Bands = []PreampBandStatus{
+			{Band: "144M", Range: "144.000–148.000 MHz"},
+			{Band: "430M", Range: "420.000–450.000 MHz"},
+			{Band: "1200M", Range: "1240.000–1300.000 MHz"},
+		}
+	}
+
+	if !state.Connected {
+		state.LastTX, state.LastRX = a.civ.LastFrames()
+		return state
+	}
+
+	ctx := a.civContext()
+	value, err := a.civ.GetPreampSelection(ctx)
+	if err != nil {
+		state.Error = err.Error()
+	} else {
+		state.PreampValue = int(value)
+		state.PreampKnown = true
+		if model == civ.ModelIC9700 {
+			state.InternalEnabled = value&0x01 != 0
+			state.ExternalEnabled = value&0x02 != 0
+			state.ExternalKnown = true
+		}
+	}
+
+	if model == civ.ModelIC9700 {
+		for i := range state.Bands {
+			band := &state.Bands[i]
+			bias, biasErr := a.civ.GetExternalPreampBias(ctx, band.Band)
+			if biasErr != nil {
+				if state.Error == "" {
+					state.Error = fmt.Sprintf("读取 %s 外置前放偏置失败：%v", band.Band, biasErr)
+				}
+			} else {
+				band.BiasKnown = true
+				band.BiasEnabled = bias
+			}
+		}
+	}
+
+	state.LastTX, state.LastRX = a.civ.LastFrames()
+	return state
+}
+
+// SetPreampWindowControl applies one action from the preamp child window.
+// IC-9700's 16/02 selector controls the internal and selected EXT-P.AMP bits
+// for the radio's currently selected band. The separate 1A/05 selectors
+// independently control each external bias output. IC-705 exposes OFF,
+// P.AMP1 and P.AMP2 through the same 16/02 selector.
+func (a *App) SetPreampWindowControl(control, band string, value int, enabled bool) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+
+	if !a.civ.Connected() {
+		return fmt.Errorf("not connected")
+	}
+	ctx := a.civContext()
+	model := a.civ.Model()
+	if model == civ.ModelIC705 {
+		if control != "internal" {
+			return fmt.Errorf("IC-705 does not support this external preamp control")
+		}
+		if value < 0 || value > 2 {
+			return fmt.Errorf("invalid IC-705 preamp mode: %d", value)
+		}
+		return a.civ.SetPreampSelection(ctx, byte(value))
+	}
+
+	switch strings.ToLower(strings.TrimSpace(control)) {
+	case "internal", "external":
+		current, err := a.civ.GetPreampSelection(ctx)
+		if err != nil {
+			return err
+		}
+		updated, err := updatePreampSelectionBit(current, control, enabled)
+		if err != nil {
+			return err
+		}
+		return a.civ.SetPreampSelection(ctx, updated)
+	case "bias":
+		return a.civ.SetExternalPreampBias(ctx, band, enabled)
+	default:
+		return fmt.Errorf("unsupported preamp control %q", control)
+	}
+}
+
+func updatePreampSelectionBit(current byte, control string, enabled bool) (byte, error) {
+	var mask byte
+	switch strings.ToLower(strings.TrimSpace(control)) {
+	case "internal":
+		mask = 0x01
+	case "external":
+		mask = 0x02
+	default:
+		return 0, fmt.Errorf("unsupported P.AMP selector %q", control)
+	}
+	updated := current &^ mask
+	if enabled {
+		updated |= mask
+	}
+	return updated, nil
+}
+
+// OpenModLevelWindow opens the model-specific MOD Input level panel.
+func (a *App) OpenModLevelWindow(theme string, scale int) error {
+	return a.modLevel.Start(a, theme, scale)
+}
+
+// GetModLevelWindowState returns the supported input rows for the selected
+// radio while disconnected. Readback values remain unknown until connected.
+func (a *App) GetModLevelWindowState() ModLevelWindowState {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+
+	model := a.civ.Model()
+	state := ModLevelWindowState{
+		Connected: a.civ.Connected(),
+		Model:     string(model),
+		Port:      a.civ.PortName(),
+		Transport: "serial",
+	}
+	if a.civ.IsSkyCAT() {
+		state.Transport = "skycat"
+	} else if a.civ.IsWiFi() {
+		state.Transport = "wifi"
+	}
+	labels := map[civ.ModLevelInput]string{
+		civ.ModLevelACC:  "ACC MOD Level",
+		civ.ModLevelUSB:  "USB MOD Level",
+		civ.ModLevelLAN:  "LAN MOD Level",
+		civ.ModLevelWLAN: "WLAN MOD Level",
+	}
+	for _, input := range a.civ.ModLevelInputs() {
+		state.Levels = append(state.Levels, ModLevelItem{
+			Input: string(input),
+			Label: labels[input],
+			Level: -1,
+			Raw:   -1,
+		})
+	}
+
+	if !state.Connected {
+		state.LastTX, state.LastRX = a.civ.LastFrames()
+		return state
+	}
+
+	ctx := a.civContext()
+	for i := range state.Levels {
+		item := &state.Levels[i]
+		raw, err := a.civ.GetModLevel(ctx, civ.ModLevelInput(item.Input))
+		if err != nil {
+			if state.Error == "" {
+				state.Error = fmt.Sprintf("读取 %s 失败：%v", item.Label, err)
+			}
+		} else {
+			item.Raw = raw
+			item.Level = modLevelToPercent(raw)
+			item.Known = true
+		}
+	}
+	state.LastTX, state.LastRX = a.civ.LastFrames()
+	return state
+}
+
+// SetModLevelWindowValue accepts a UI percentage and converts it to the
+// radio's four-digit BCD 0000..0255 range.
+func (a *App) SetModLevelWindowValue(input string, percent int) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	if !a.civ.Connected() {
+		return fmt.Errorf("not connected")
+	}
+	if percent < 0 || percent > 100 {
+		return fmt.Errorf("MOD level percentage out of range: %d%%", percent)
+	}
+	value := civ.ModLevelInput(strings.ToUpper(strings.TrimSpace(input)))
+	allowed := false
+	for _, candidate := range a.civ.ModLevelInputs() {
+		if candidate == value {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("MOD level input %q is not supported by %s", input, a.civ.Model())
+	}
+	raw := modLevelToRaw(percent)
+	return a.civ.SetModLevel(a.civContext(), value, raw)
+}
+
+func modLevelToPercent(raw int) int {
+	if raw < 0 {
+		raw = 0
+	} else if raw > 255 {
+		raw = 255
+	}
+	return int(math.Round(float64(raw) * 100.0 / 255.0))
+}
+
+func modLevelToRaw(percent int) int {
+	if percent < 0 {
+		percent = 0
+	} else if percent > 100 {
+		percent = 100
+	}
+	return int(math.Round(float64(percent) * 255.0 / 100.0))
+}
+
 func (a *App) SetUIScale(scale int) error {
 	a.satellite.SetUIScale(scale)
+	a.preamp.SetUIScale(scale)
+	a.modLevel.SetUIScale(scale)
 	return nil
 }
 
 func (a *App) OpenSatelliteWindow(theme string, scale int) error {
+	if a.civ.Model() != civ.ModelIC9700 {
+		return fmt.Errorf("the current SAT control window is only available on IC-9700")
+	}
 	if a.civ.IsSkyCAT() {
 		return fmt.Errorf("Satellite controls remain in SkyRoof when using SkyCAT TCP")
 	}
@@ -639,6 +973,8 @@ func parseInput(value string) (civ.ModInput, error) {
 		return civ.ModMICUSB, nil
 	case "LAN":
 		return civ.ModLAN, nil
+	case "WLAN":
+		return civ.ModWLAN, nil
 	default:
 		return 0, fmt.Errorf("invalid audio input: %s", value)
 	}

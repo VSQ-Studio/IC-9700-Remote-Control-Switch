@@ -1,8 +1,8 @@
 package civ
 
 import (
-	"bytes"
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	RadioAddress      byte = 0xA2
+	RadioAddress      byte = 0xA2 // IC-9700 compatibility default; clients use their selected profile.
 	ControllerAddress byte = 0xE0
 
 	cmdSettings byte = 0x1A
@@ -33,6 +33,7 @@ const (
 	ModUSB    ModInput = 0x03
 	ModMICUSB ModInput = 0x04
 	ModLAN    ModInput = 0x05
+	ModWLAN   ModInput = 0x06
 )
 
 func (m ModInput) String() string {
@@ -49,6 +50,8 @@ func (m ModInput) String() string {
 		return "MIC + USB"
 	case ModLAN:
 		return "LAN"
+	case ModWLAN:
+		return "WLAN"
 	default:
 		return fmt.Sprintf("Unknown (0x%02X)", byte(m))
 	}
@@ -71,6 +74,7 @@ const (
 	ModeCW    RadioMode = 0x03
 	ModeRTTY  RadioMode = 0x04
 	ModeFM    RadioMode = 0x05
+	ModeWFM   RadioMode = 0x06
 	ModeCWR   RadioMode = 0x07
 	ModeRTTYR RadioMode = 0x08
 	ModeDV    RadioMode = 0x17
@@ -91,6 +95,8 @@ func (m RadioMode) String() string {
 		return "RTTY"
 	case ModeFM:
 		return "FM"
+	case ModeWFM:
+		return "WFM"
 	case ModeCWR:
 		return "CW-R"
 	case ModeRTTYR:
@@ -107,7 +113,7 @@ func (m RadioMode) String() string {
 func ParseRadioMode(v byte) (RadioMode, bool) {
 	mode := RadioMode(v)
 	switch mode {
-	case ModeLSB, ModeUSB, ModeAM, ModeCW, ModeRTTY, ModeFM, ModeCWR, ModeRTTYR, ModeDV, ModeDD:
+	case ModeLSB, ModeUSB, ModeAM, ModeCW, ModeRTTY, ModeFM, ModeWFM, ModeCWR, ModeRTTYR, ModeDV, ModeDD:
 		return mode, true
 	default:
 		return mode, false
@@ -160,14 +166,17 @@ func FormatFrame(data []byte) string {
 }
 
 type Client struct {
-	mu          sync.Mutex
-	port        serial.Port
-	skycatConn  net.Conn
+	mu           sync.Mutex
+	model        RadioModel
+	port         serial.Port
+	skycatConn   net.Conn
 	skycatReader *bufio.Reader
-	skycatAddr  string
-	portName    string
-	baud        int
-	readTimeout time.Duration
+	skycatAddr   string
+	skycatRawCIV bool
+	wifi         *RSBA1Client
+	portName     string
+	baud         int
+	readTimeout  time.Duration
 
 	lastTX []byte
 	lastRX []byte
@@ -175,6 +184,7 @@ type Client struct {
 
 func NewClient() *Client {
 	return &Client{
+		model:       ModelIC9700,
 		baud:        115200,
 		readTimeout: 900 * time.Millisecond,
 	}
@@ -191,13 +201,18 @@ func ListPorts() ([]string, error) {
 func (c *Client) Connected() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.port != nil || c.skycatConn != nil
+	return c.port != nil || c.skycatConn != nil || (c.wifi != nil && c.wifi.IsConnected())
 }
 
 func (c *Client) PortName() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.skycatConn != nil { return "SkyCAT " + c.skycatAddr }
+	if c.skycatConn != nil {
+		return "SkyCAT " + c.skycatAddr
+	}
+	if c.wifi != nil && c.wifi.IsConnected() {
+		return "IC-705 Wi-Fi " + c.wifi.Address()
+	}
 	return c.portName
 }
 
@@ -214,6 +229,11 @@ func (c *Client) Connect(portName string, baud int) error {
 		c.skycatConn = nil
 		c.skycatReader = nil
 		c.skycatAddr = ""
+		c.skycatRawCIV = false
+	}
+	if c.wifi != nil {
+		_ = c.wifi.Disconnect()
+		c.wifi = nil
 	}
 
 	if portName == "" {
@@ -251,6 +271,34 @@ func (c *Client) Connect(portName string, baud int) error {
 	return nil
 }
 
+// ConnectWiFi opens an IC-705 RS-BA1 UDP session and exposes its serial CI-V
+// channel to the same command layer used by USB and Bluetooth COM ports.
+func (c *Client) ConnectWiFi(host, username, password string, controlPort, serialPort int) error {
+	if c.Model() != ModelIC705 {
+		return errors.New("RS-BA1 Wi-Fi transport is only available for IC-705")
+	}
+	if err := c.Disconnect(); err != nil {
+		return err
+	}
+	session := &RSBA1Client{}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if err := session.Connect(ctx, host, username, password, controlPort, serialPort); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.wifi = session
+	c.lastTX, c.lastRX = nil, nil
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Client) IsWiFi() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wifi != nil && c.wifi.IsConnected()
+}
+
 func (c *Client) Disconnect() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -259,10 +307,19 @@ func (c *Client) Disconnect() error {
 		c.skycatConn = nil
 		c.skycatReader = nil
 		c.skycatAddr = ""
+		c.skycatRawCIV = false
 		c.portName = ""
 		return err
 	}
-	if c.port == nil { return nil }
+	if c.wifi != nil {
+		err := c.wifi.Disconnect()
+		c.wifi = nil
+		c.portName = ""
+		return err
+	}
+	if c.port == nil {
+		return nil
+	}
 	err := c.port.Close()
 	c.port = nil
 	c.portName = ""
@@ -279,18 +336,32 @@ func (c *Client) sendRead(ctx context.Context, cmd ...byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.skycatConn != nil { return c.skycatReadLocked(ctx, cmd...) }
+	if c.wifi != nil {
+		frame := c.buildFrameLocked(cmd...)
+		c.lastTX = append([]byte(nil), frame...)
+		response, err := c.wifi.SendCIV(ctx, frame, true, c.profileLocked().address, cmd...)
+		if err != nil {
+			return nil, err
+		}
+		c.lastRX = append([]byte(nil), response...)
+		if isNGForAddress(response, c.profileLocked().address) {
+			return nil, errors.New("radio returned NG")
+		}
+		return response, nil
+	}
+	if c.skycatConn != nil {
+		return c.skycatReadLocked(ctx, cmd...)
+	}
 	if c.port == nil {
 		return nil, errors.New("not connected")
 	}
 
-	frame := BuildFrame(cmd...)
+	frame := c.buildFrameLocked(cmd...)
 	c.lastTX = append([]byte(nil), frame...)
 
 	if err := c.port.ResetInputBuffer(); err != nil {
 		return nil, fmt.Errorf("reset input buffer: %w", err)
 	}
-
 	if _, err := c.port.Write(frame); err != nil {
 		return nil, fmt.Errorf("write CI-V: %w", err)
 	}
@@ -298,25 +369,22 @@ func (c *Client) sendRead(ctx context.Context, cmd ...byte) ([]byte, error) {
 	deadline := time.Now().Add(c.readTimeout)
 	var rx bytes.Buffer
 	buf := make([]byte, 256)
-
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		default:
 		}
-
 		n, err := c.port.Read(buf)
 		if err != nil {
 			return nil, fmt.Errorf("read CI-V: %w", err)
 		}
 		if n > 0 {
 			_, _ = rx.Write(buf[:n])
-			frames := ExtractFrames(rx.Bytes())
-			for _, f := range frames {
-				if isResponseFor(f, cmd...) {
+			for _, f := range ExtractFrames(rx.Bytes()) {
+				if isResponseForAddress(f, c.profileLocked().address, cmd...) {
 					c.lastRX = append([]byte(nil), f...)
-					if isNG(f) {
+					if isNGForAddress(f, c.profileLocked().address) {
 						return nil, errors.New("radio returned NG")
 					}
 					return f, nil
@@ -324,7 +392,6 @@ func (c *Client) sendRead(ctx context.Context, cmd ...byte) ([]byte, error) {
 			}
 		}
 	}
-
 	c.lastRX = append([]byte(nil), rx.Bytes()...)
 	return nil, fmt.Errorf("CI-V timeout waiting for response to %s", strings.Join(bytesToHex(cmd), " "))
 }
@@ -333,18 +400,31 @@ func (c *Client) sendSet(ctx context.Context, cmd ...byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.skycatConn != nil { return c.skycatWriteLocked(ctx, cmd...) }
+	if c.wifi != nil {
+		frame := c.buildFrameLocked(cmd...)
+		c.lastTX = append([]byte(nil), frame...)
+		response, err := c.wifi.SendCIV(ctx, frame, false, c.profileLocked().address)
+		if err != nil {
+			return err
+		}
+		c.lastRX = append([]byte(nil), response...)
+		if isNGForAddress(response, c.profileLocked().address) {
+			return errors.New("radio returned NG")
+		}
+		return nil
+	}
+	if c.skycatConn != nil {
+		return c.skycatWriteLocked(ctx, cmd...)
+	}
 	if c.port == nil {
 		return errors.New("not connected")
 	}
 
-	frame := BuildFrame(cmd...)
+	frame := c.buildFrameLocked(cmd...)
 	c.lastTX = append([]byte(nil), frame...)
-
 	if err := c.port.ResetInputBuffer(); err != nil {
 		return fmt.Errorf("reset input buffer: %w", err)
 	}
-
 	if _, err := c.port.Write(frame); err != nil {
 		return fmt.Errorf("write CI-V: %w", err)
 	}
@@ -352,93 +432,106 @@ func (c *Client) sendSet(ctx context.Context, cmd ...byte) error {
 	deadline := time.Now().Add(c.readTimeout)
 	var rx bytes.Buffer
 	buf := make([]byte, 256)
-
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
-
 		n, err := c.port.Read(buf)
 		if err != nil {
 			return fmt.Errorf("read CI-V: %w", err)
 		}
 		if n > 0 {
 			_, _ = rx.Write(buf[:n])
-			frames := ExtractFrames(rx.Bytes())
-			for _, f := range frames {
+			for _, f := range ExtractFrames(rx.Bytes()) {
 				c.lastRX = append([]byte(nil), f...)
-				if isACK(f) {
+				if isACKForAddress(f, c.profileLocked().address) {
 					return nil
 				}
-				if isNG(f) {
+				if isNGForAddress(f, c.profileLocked().address) {
 					return errors.New("radio returned NG")
 				}
 			}
 		}
 	}
-
 	c.lastRX = append([]byte(nil), rx.Bytes()...)
 	return fmt.Errorf("CI-V timeout waiting for ACK")
 }
 
 func (c *Client) GetDataOffModInput(ctx context.Context) (ModInput, error) {
-	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, 0x15)
+	profile := c.profile()
+	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, profile.dataOffSub)
 	if err != nil {
 		return 0, err
 	}
-	v, err := parseReadByte(f, cmdSettings, 0x15, "DATA OFF MOD")
+	v, err := parseReadByte(f, cmdSettings, profile.dataOffSub, "DATA OFF MOD")
 	if err != nil {
 		return 0, err
 	}
-	input, ok := ParseModInput(v)
+	input, ok := c.decodeModInput(v)
 	if !ok {
-		return 0, fmt.Errorf("unsupported DATA OFF input value: %02X", byte(v))
+		return 0, fmt.Errorf("unsupported DATA OFF input value for %s: %02X", c.Model(), v)
 	}
 	return input, nil
 }
 
 func (c *Client) SetDataOffModInput(ctx context.Context, input ModInput) error {
-	if input > 0x05 {
-		return errors.New("invalid DATA OFF input")
+	value, err := c.encodeModInput(input)
+	if err != nil {
+		return err
 	}
-	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, 0x15, byte(input))
+	profile := c.profile()
+	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, profile.dataOffSub, value)
 }
 
 func (c *Client) GetDataModInput(ctx context.Context) (ModInput, error) {
-	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, 0x16)
+	profile := c.profile()
+	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, profile.dataModSub)
 	if err != nil {
 		return 0, err
 	}
-	v, err := parseReadByte(f, cmdSettings, 0x16, "DATA MOD")
+	v, err := parseReadByte(f, cmdSettings, profile.dataModSub, "DATA MOD")
 	if err != nil {
 		return 0, err
 	}
-	input, ok := ParseModInput(v)
+	input, ok := c.decodeModInput(v)
 	if !ok {
-		return 0, fmt.Errorf("unsupported DATA input value: %02X", byte(v))
+		return 0, fmt.Errorf("unsupported DATA input value for %s: %02X", c.Model(), v)
 	}
 	return input, nil
 }
 
 func (c *Client) SetDataModInput(ctx context.Context, input ModInput) error {
-	if input > 0x05 {
-		return errors.New("invalid DATA input")
+	value, err := c.encodeModInput(input)
+	if err != nil {
+		return err
 	}
-	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, 0x16, byte(input))
+	profile := c.profile()
+	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, profile.dataModSub, value)
 }
 
 func (c *Client) SetAllLAN(ctx context.Context) error {
+	if c.Model() != ModelIC9700 {
+		return fmt.Errorf("LAN input shortcut is only available on IC-9700; use WLAN on IC-705")
+	}
 	if err := c.SetDataOffModInput(ctx, ModLAN); err != nil {
 		return err
 	}
 	if err := c.SetDataModInput(ctx, ModLAN); err != nil {
 		return err
 	}
-	// LAN audio input is intended for network speech operation, so enable
-	// the IC-9700 speech compressor together with the all-LAN shortcut.
 	return c.SetSpeechCompressor(ctx, true)
+}
+
+func (c *Client) SetAllWLAN(ctx context.Context) error {
+	if c.Model() != ModelIC705 {
+		return fmt.Errorf("WLAN input shortcut is only available on IC-705")
+	}
+	if err := c.SetDataOffModInput(ctx, ModWLAN); err != nil {
+		return err
+	}
+	return c.SetDataModInput(ctx, ModWLAN)
 }
 
 // SetAllUSB switches both DATA OFF and DATA ON modulation inputs to USB and
@@ -551,17 +644,18 @@ func (c *Client) SetRFPower(ctx context.Context, percent int) error {
 }
 
 func (c *Client) GetUSBOutput(ctx context.Context) (USBOutput, error) {
-	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, 0x05)
+	profile := c.profile()
+	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, profile.usbOutputSub)
 	if err != nil {
 		return 0, err
 	}
-	v, err := parseReadByte(f, cmdSettings, 0x05, "USB AF/IF Output")
+	v, err := parseReadByte(f, cmdSettings, profile.usbOutputSub, "USB AF/IF Output")
 	if err != nil {
 		return 0, err
 	}
 	out, ok := ParseUSBOutput(v)
 	if !ok {
-		return 0, fmt.Errorf("unsupported USB output value: %02X", byte(v))
+		return 0, fmt.Errorf("unsupported USB output value: %02X", v)
 	}
 	return out, nil
 }
@@ -570,7 +664,138 @@ func (c *Client) SetUSBOutput(ctx context.Context, output USBOutput) error {
 	if output > USBOutputIF {
 		return errors.New("invalid USB output mode")
 	}
-	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, 0x05, byte(output))
+	profile := c.profile()
+	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, profile.usbOutputSub, byte(output))
+}
+
+type WLANOutput byte
+
+const (
+	WLANOutputAF WLANOutput = 0x00
+	WLANOutputIF WLANOutput = 0x01
+)
+
+func (c *Client) GetWLANOutput(ctx context.Context) (WLANOutput, error) {
+	profile := c.profile()
+	if !profile.supportsWLAN {
+		return 0, fmt.Errorf("WLAN AF/IF output is not supported by %s", profile.model)
+	}
+	f, err := c.sendRead(ctx, cmdSettings, subSettings, 0x01, profile.wlanOutputSub)
+	if err != nil {
+		return 0, err
+	}
+	v, err := parseReadByte(f, cmdSettings, profile.wlanOutputSub, "WLAN AF/IF Output")
+	if err != nil {
+		return 0, err
+	}
+	if v > 0x01 {
+		return 0, fmt.Errorf("unsupported WLAN output value: %02X", v)
+	}
+	return WLANOutput(v), nil
+}
+
+func (c *Client) SetWLANOutput(ctx context.Context, output WLANOutput) error {
+	profile := c.profile()
+	if !profile.supportsWLAN {
+		return fmt.Errorf("WLAN AF/IF output is not supported by %s", profile.model)
+	}
+	if output > WLANOutputIF {
+		return errors.New("invalid WLAN output mode")
+	}
+	return c.sendSet(ctx, cmdSettings, subSettings, 0x01, profile.wlanOutputSub, byte(output))
+}
+
+// GetPreampSelection reads command 16 / sub-command 02.
+// IC-9700: 00..03, bit 0 is P.AMP and bit 1 is EXT-P.AMP for the radio's
+// currently selected band. IC-705: 00=OFF, 01=P.AMP1, 02=P.AMP2. In the
+// IC-705 144/430 MHz bands the radio itself defines 00=OFF and 01=ON; no
+// band/frequency query is needed to read the selector.
+func (c *Client) GetPreampSelection(ctx context.Context) (byte, error) {
+	f, err := c.sendRead(ctx, 0x16, 0x02)
+	if err != nil {
+		return 0, err
+	}
+	v, err := parseCommandDataByte(f, 0x16, 0x02, "Preamp")
+	if err != nil {
+		return 0, err
+	}
+	max := byte(0x03)
+	if c.Model() == ModelIC705 {
+		max = 0x02
+	}
+	if v > max {
+		return 0, fmt.Errorf("unsupported %s preamp value: %02X", c.Model(), v)
+	}
+	return v, nil
+}
+
+// SetPreampSelection writes command 16 / sub-command 02. The radio applies
+// its own per-band interpretation. IC-705 callers can select 00..02 without
+// an extra frequency read; on 144/430 MHz the documented values are 00=OFF
+// and 01=ON, so P.AMP2 is not available on those bands.
+func (c *Client) SetPreampSelection(ctx context.Context, value byte) error {
+	max := byte(0x03)
+	if c.Model() == ModelIC705 {
+		max = 0x02
+	}
+	if value > max {
+		return fmt.Errorf("preamp value %02X is not supported by %s", value, c.Model())
+	}
+	return c.sendSet(ctx, 0x16, 0x02, value)
+}
+
+// GetExternalPreampBias reads one of the IC-9700's three independent
+// External P.AMP bias outputs (CI-V 1A 05 0093/0094/0095).
+func (c *Client) GetExternalPreampBias(ctx context.Context, band string) (bool, error) {
+	if c.Model() != ModelIC9700 {
+		return false, fmt.Errorf("external preamp bias control is only available on IC-9700")
+	}
+	sub, err := externalPreampBiasSubcommand(band)
+	if err != nil {
+		return false, err
+	}
+	f, err := c.sendRead(ctx, 0x1A, 0x05, 0x00, sub)
+	if err != nil {
+		return false, err
+	}
+	value, err := parseWordSettingByte(f, 0x1A, 0x05, 0x00, sub, "External P.AMP bias "+band)
+	if err != nil {
+		return false, err
+	}
+	if value > 0x01 {
+		return false, fmt.Errorf("unsupported External P.AMP bias value for %s: %02X", band, value)
+	}
+	return value == 0x01, nil
+}
+
+// SetExternalPreampBias controls the independent IC-9700 External P.AMP
+// bias output for 144M, 430M, or 1200M.
+func (c *Client) SetExternalPreampBias(ctx context.Context, band string, enabled bool) error {
+	if c.Model() != ModelIC9700 {
+		return fmt.Errorf("external preamp bias control is only available on IC-9700")
+	}
+	sub, err := externalPreampBiasSubcommand(band)
+	if err != nil {
+		return err
+	}
+	value := byte(0x00)
+	if enabled {
+		value = 0x01
+	}
+	return c.sendSet(ctx, 0x1A, 0x05, 0x00, sub, value)
+}
+
+func externalPreampBiasSubcommand(band string) (byte, error) {
+	switch strings.ToUpper(strings.TrimSpace(band)) {
+	case "144", "144M":
+		return 0x93, nil
+	case "430", "430M":
+		return 0x94, nil
+	case "1200", "1200M", "1.2G":
+		return 0x95, nil
+	default:
+		return 0, fmt.Errorf("unsupported external preamp bias band %q", band)
+	}
 }
 
 // GetSatelliteMode reads SET > Function > Satellite Mode.
@@ -739,12 +964,10 @@ func (c *Client) SetSatelliteModeType(ctx context.Context, side byte, mode Radio
 }
 
 func parseBCD255(frame []byte, cmd, sub byte, label string) (int, error) {
-	// IC-9700 response format for two-byte numeric values:
-	// FE FE E0 A2 <cmd> <sub> <BCD high> <BCD low> FD
 	if len(frame) < 9 {
 		return 0, fmt.Errorf("invalid %s response: %s", label, FormatFrame(frame))
 	}
-	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || frame[3] != RadioAddress {
+	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || !isSupportedRadioAddress(frame[3]) {
 		return 0, fmt.Errorf("invalid CI-V address in %s response: %s", label, FormatFrame(frame))
 	}
 	if frame[4] != cmd || frame[5] != sub {
@@ -753,8 +976,7 @@ func parseBCD255(frame []byte, cmd, sub byte, label string) (int, error) {
 	if frame[len(frame)-1] != 0xFD {
 		return 0, fmt.Errorf("invalid %s response terminator: %s", label, FormatFrame(frame))
 	}
-	hi := frame[len(frame)-3]
-	lo := frame[len(frame)-2]
+	hi, lo := frame[len(frame)-3], frame[len(frame)-2]
 	for _, b := range []byte{hi, lo} {
 		if (b>>4) > 9 || (b&0x0F) > 9 {
 			return 0, fmt.Errorf("invalid %s BCD value: %s", label, FormatFrame(frame))
@@ -790,13 +1012,27 @@ func clampInt(value, min, max int) int {
 	return value
 }
 
+func parseWordSettingByte(frame []byte, cmd, sub, high, low byte, label string) (byte, error) {
+	if len(frame) < 10 {
+		return 0, fmt.Errorf("invalid %s response: %s", label, FormatFrame(frame))
+	}
+	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || !isSupportedRadioAddress(frame[3]) {
+		return 0, fmt.Errorf("invalid CI-V address in %s response: %s", label, FormatFrame(frame))
+	}
+	if !bytes.Equal(frame[4:8], []byte{cmd, sub, high, low}) {
+		return 0, fmt.Errorf("unexpected %s response: %s", label, FormatFrame(frame))
+	}
+	if frame[len(frame)-1] != 0xFD {
+		return 0, fmt.Errorf("invalid %s response terminator: %s", label, FormatFrame(frame))
+	}
+	return frame[len(frame)-2], nil
+}
+
 func parseCommandDataByte(frame []byte, cmd, sub byte, label string) (byte, error) {
-	// IC-9700 response format for command 16/5A:
-	// FE FE E0 A2 16 5A <value> FD
 	if len(frame) < 8 {
 		return 0, fmt.Errorf("invalid %s response: %s", label, FormatFrame(frame))
 	}
-	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || frame[3] != RadioAddress {
+	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || !isSupportedRadioAddress(frame[3]) {
 		return 0, fmt.Errorf("invalid CI-V address in %s response: %s", label, FormatFrame(frame))
 	}
 	if frame[4] != cmd || frame[5] != sub {
@@ -809,12 +1045,10 @@ func parseCommandDataByte(frame []byte, cmd, sub byte, label string) (byte, erro
 }
 
 func parseReadByte(frame []byte, cmd, sub byte, label string) (byte, error) {
-	// IC-9700 response format for 1A 05 settings:
-	// FE FE E0 A2 1A 05 01 <sub-command> <value> FD
 	if len(frame) < 10 {
 		return 0, fmt.Errorf("invalid %s response: %s", label, FormatFrame(frame))
 	}
-	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || frame[3] != RadioAddress {
+	if frame[0] != 0xFE || frame[1] != 0xFE || frame[2] != ControllerAddress || !isSupportedRadioAddress(frame[3]) {
 		return 0, fmt.Errorf("invalid CI-V address in %s response: %s", label, FormatFrame(frame))
 	}
 
@@ -850,11 +1084,11 @@ func ExtractFrames(data []byte) [][]byte {
 	return frames
 }
 
-func isResponseFor(frame []byte, cmd ...byte) bool {
+func isResponseForAddress(frame []byte, radioAddress byte, cmd ...byte) bool {
 	if len(frame) < 6 || frame[0] != 0xFE || frame[1] != 0xFE || frame[len(frame)-1] != 0xFD {
 		return false
 	}
-	if frame[2] != ControllerAddress || frame[3] != RadioAddress {
+	if frame[2] != ControllerAddress || frame[3] != radioAddress {
 		return false
 	}
 	if len(cmd) == 0 {
@@ -871,13 +1105,20 @@ func isResponseFor(frame []byte, cmd ...byte) bool {
 	return true
 }
 
-func isACK(frame []byte) bool {
-	return len(frame) == 6 && frame[0] == 0xFE && frame[1] == 0xFE && frame[2] == ControllerAddress && frame[3] == RadioAddress && frame[4] == 0xFB && frame[5] == 0xFD
+func isResponseFor(frame []byte, cmd ...byte) bool {
+	return isResponseForAddress(frame, RadioAddress, cmd...)
 }
 
-func isNG(frame []byte) bool {
-	return len(frame) == 6 && frame[0] == 0xFE && frame[1] == 0xFE && frame[2] == ControllerAddress && frame[3] == RadioAddress && frame[4] == 0xFA && frame[5] == 0xFD
+func isACKForAddress(frame []byte, radioAddress byte) bool {
+	return len(frame) == 6 && frame[0] == 0xFE && frame[1] == 0xFE && frame[2] == ControllerAddress && frame[3] == radioAddress && frame[4] == 0xFB && frame[5] == 0xFD
 }
+
+func isNGForAddress(frame []byte, radioAddress byte) bool {
+	return len(frame) == 6 && frame[0] == 0xFE && frame[1] == 0xFE && frame[2] == ControllerAddress && frame[3] == radioAddress && frame[4] == 0xFA && frame[5] == 0xFD
+}
+
+func isACK(frame []byte) bool { return isACKForAddress(frame, RadioAddress) }
+func isNG(frame []byte) bool  { return isNGForAddress(frame, RadioAddress) }
 
 func bytesToHex(data []byte) []string {
 	out := make([]string, len(data))
