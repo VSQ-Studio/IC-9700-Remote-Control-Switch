@@ -177,7 +177,11 @@ func runPreampWindow() error {
 		OnDomReady: func(ctx context.Context) {
 			runtime.WindowSetTitle(ctx, "IC-9700 / IC-705 PREAMP")
 			runtime.WindowCenter(ctx)
+			// Match SAT activation: only show after the page is ready, then
+			// briefly promote the window so it opens in the foreground.
+			runtime.WindowSetAlwaysOnTop(ctx, true)
 			runtime.WindowShow(ctx)
+			runtime.WindowSetAlwaysOnTop(ctx, false)
 		},
 		Bind: []interface{}{shell},
 		Windows: &windows.Options{
@@ -231,7 +235,11 @@ func runModLevelWindow() error {
 		OnDomReady: func(ctx context.Context) {
 			runtime.WindowSetTitle(ctx, "IC-9700 / IC-705 MOD LEVEL")
 			runtime.WindowCenter(ctx)
+			// Match SAT activation: only show after the page is ready, then
+			// briefly promote the window so it opens in the foreground.
+			runtime.WindowSetAlwaysOnTop(ctx, true)
 			runtime.WindowShow(ctx)
+			runtime.WindowSetAlwaysOnTop(ctx, false)
 		},
 		Bind: []interface{}{shell},
 		Windows: &windows.Options{
