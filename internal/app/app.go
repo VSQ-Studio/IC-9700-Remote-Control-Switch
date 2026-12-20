@@ -613,23 +613,19 @@ func (a *App) SetSatelliteOperatingMode(side string, mode string) error {
 
 // OpenPreampWindow opens the model-aware preamp control panel for both radios.
 func (a *App) OpenPreampWindow(theme string, scale int) error {
-	if !a.civ.Connected() {
-		return fmt.Errorf("请先连接电台，再打开前放控制")
-	}
 	return a.preamp.Start(a, theme, scale)
 }
 
-// GetPreampWindowState reads the P.AMP selector and all independent external
-// preamp bias outputs. It deliberately does not query the operating frequency:
-// command 16/02 operates on the radio's currently selected band, while the
-// three IC-9700 bias outputs are independently addressable by band.
+// GetPreampWindowState returns the selected model's control layout while
+// disconnected. Radio values remain unknown until a live connection is read.
 func (a *App) GetPreampWindowState() PreampWindowState {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 
+	model := a.civ.Model()
 	state := PreampWindowState{
 		Connected:   a.civ.Connected(),
-		Model:       string(a.civ.Model()),
+		Model:       string(model),
 		Port:        a.civ.PortName(),
 		Transport:   "serial",
 		PreampValue: -1,
@@ -639,8 +635,15 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 	} else if a.civ.IsWiFi() {
 		state.Transport = "wifi"
 	}
+	if model == civ.ModelIC9700 {
+		state.Bands = []PreampBandStatus{
+			{Band: "144M", Range: "144.000–148.000 MHz"},
+			{Band: "430M", Range: "420.000–450.000 MHz"},
+			{Band: "1200M", Range: "1240.000–1300.000 MHz"},
+		}
+	}
+
 	if !state.Connected {
-		state.Error = "Not connected"
 		state.LastTX, state.LastRX = a.civ.LastFrames()
 		return state
 	}
@@ -652,21 +655,16 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 	} else {
 		state.PreampValue = int(value)
 		state.PreampKnown = true
-		if a.civ.Model() == civ.ModelIC9700 {
+		if model == civ.ModelIC9700 {
 			state.InternalEnabled = value&0x01 != 0
 			state.ExternalEnabled = value&0x02 != 0
 			state.ExternalKnown = true
 		}
 	}
 
-	if a.civ.Model() == civ.ModelIC9700 {
-		bands := []PreampBandStatus{
-			{Band: "144M", Range: "144.000–148.000 MHz"},
-			{Band: "430M", Range: "420.000–450.000 MHz"},
-			{Band: "1200M", Range: "1240.000–1300.000 MHz"},
-		}
-		for i := range bands {
-			band := &bands[i]
+	if model == civ.ModelIC9700 {
+		for i := range state.Bands {
+			band := &state.Bands[i]
 			bias, biasErr := a.civ.GetExternalPreampBias(ctx, band.Band)
 			if biasErr != nil {
 				if state.Error == "" {
@@ -677,7 +675,6 @@ func (a *App) GetPreampWindowState() PreampWindowState {
 				band.BiasEnabled = bias
 			}
 		}
-		state.Bands = bands
 	}
 
 	state.LastTX, state.LastRX = a.civ.LastFrames()
@@ -745,21 +742,19 @@ func updatePreampSelectionBit(current byte, control string, enabled bool) (byte,
 
 // OpenModLevelWindow opens the model-specific MOD Input level panel.
 func (a *App) OpenModLevelWindow(theme string, scale int) error {
-	if !a.civ.Connected() {
-		return fmt.Errorf("请先连接电台，再打开 MOD Level 控制")
-	}
 	return a.modLevel.Start(a, theme, scale)
 }
 
-// GetModLevelWindowState reads all MOD Input level registers supported by the
-// currently selected radio. IC-9700 exposes ACC/USB/LAN; IC-705 exposes USB/WLAN.
+// GetModLevelWindowState returns the supported input rows for the selected
+// radio while disconnected. Readback values remain unknown until connected.
 func (a *App) GetModLevelWindowState() ModLevelWindowState {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 
+	model := a.civ.Model()
 	state := ModLevelWindowState{
 		Connected: a.civ.Connected(),
-		Model:     string(a.civ.Model()),
+		Model:     string(model),
 		Port:      a.civ.PortName(),
 		Transport: "serial",
 	}
@@ -768,13 +763,6 @@ func (a *App) GetModLevelWindowState() ModLevelWindowState {
 	} else if a.civ.IsWiFi() {
 		state.Transport = "wifi"
 	}
-	if !state.Connected {
-		state.Error = "Not connected"
-		state.LastTX, state.LastRX = a.civ.LastFrames()
-		return state
-	}
-
-	ctx := a.civContext()
 	labels := map[civ.ModLevelInput]string{
 		civ.ModLevelACC:  "ACC MOD Level",
 		civ.ModLevelUSB:  "USB MOD Level",
@@ -782,8 +770,23 @@ func (a *App) GetModLevelWindowState() ModLevelWindowState {
 		civ.ModLevelWLAN: "WLAN MOD Level",
 	}
 	for _, input := range a.civ.ModLevelInputs() {
-		item := ModLevelItem{Input: string(input), Label: labels[input], Level: -1, Raw: -1}
-		raw, err := a.civ.GetModLevel(ctx, input)
+		state.Levels = append(state.Levels, ModLevelItem{
+			Input: string(input),
+			Label: labels[input],
+			Level: -1,
+			Raw:   -1,
+		})
+	}
+
+	if !state.Connected {
+		state.LastTX, state.LastRX = a.civ.LastFrames()
+		return state
+	}
+
+	ctx := a.civContext()
+	for i := range state.Levels {
+		item := &state.Levels[i]
+		raw, err := a.civ.GetModLevel(ctx, civ.ModLevelInput(item.Input))
 		if err != nil {
 			if state.Error == "" {
 				state.Error = fmt.Sprintf("读取 %s 失败：%v", item.Label, err)
@@ -793,7 +796,6 @@ func (a *App) GetModLevelWindowState() ModLevelWindowState {
 			item.Level = modLevelToPercent(raw)
 			item.Known = true
 		}
-		state.Levels = append(state.Levels, item)
 	}
 	state.LastTX, state.LastRX = a.civ.LastFrames()
 	return state

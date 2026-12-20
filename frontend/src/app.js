@@ -136,6 +136,12 @@ function getSavedConnection() {
   return upgraded;
 }
 
+async function prepareModelControlWindow() {
+  if (!connectedInUI) {
+    await SetRadioModel(normalizeRadioModel(activeRadioModel));
+  }
+}
+
 function saveConnection(port, baud, transport = 'serial', address = DEFAULT_SKYCAT_ADDRESS, model = activeRadioModel, wifi = {}) {
   const config = { port, baud, transport, address, model: normalizeRadioModel(model), ...wifi };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
@@ -195,13 +201,6 @@ function updateTransportFields() {
   $('serialConnectionFields').style.display = serial ? 'grid' : 'none';
   $('skycatConnectionFields').style.display = transport === 'skycat' ? 'grid' : 'none';
   $('wifiConnectionFields').style.display = transport === 'wifi' ? 'grid' : 'none';
-  $('transportHint').textContent = transport === 'bluetooth'
-    ? '请先在 Windows 蓝牙设置中配对 IC-705，再选择配对设备创建的 CI-V 虚拟 COM 端口。'
-    : transport === 'wifi'
-      ? '使用 IC-705 WLAN Remote Settings 的用户名和密码建立 RS-BA1 UDP 会话，仅启用 CI-V 控制数据流。'
-      : transport === 'skycat'
-        ? (activeRadioModel === 'IC-705' ? '通过本机 SkyCAT TCP 端口直接交换完整 CI-V 帧，默认 127.0.0.1:4537。' : '连接现有 SkyCAT 独立 TCP 辅助端口。')
-        : 'USB 与 Bluetooth SPP 均通过 Windows 虚拟 COM 串口传输 CI-V。';
 }
 
 function openConnectDialog(message = '') {
@@ -369,9 +368,9 @@ async function refresh() {
     }
     $('refreshState').disabled = !status.connected;
     $('satMenuBtn').disabled = status.transport === 'skycat' || activeRadioModel === 'IC-705';
-    $('preampMenuBtn').disabled = !status.connected;
+    $('preampMenuBtn').disabled = false;
     $('preampMenuBtn').title = '前放控制（支持 SkyCAT TCP）';
-    $('modLevelMenuBtn').disabled = !status.connected;
+    $('modLevelMenuBtn').disabled = false;
     $('modLevelMenuBtn').title = 'MOD Input 电平控制（支持 SkyCAT TCP）';
     $('satMenuBtn').title = activeRadioModel === 'IC-705'
       ? '当前 SAT 控制命令仅适配 IC-9700'
@@ -692,6 +691,7 @@ $('satMenuBtn').onclick = async () => {
 
 $('preampMenuBtn').onclick = async () => {
   try {
+    await prepareModelControlWindow();
     await OpenPreampWindow(document.documentElement.dataset.theme || 'day', getUIScale());
   } catch (err) {
     showMessage(`打开前放控制窗口失败：${err?.message || err}`, 'error');
@@ -700,6 +700,7 @@ $('preampMenuBtn').onclick = async () => {
 
 $('modLevelMenuBtn').onclick = async () => {
   try {
+    await prepareModelControlWindow();
     await OpenModLevelWindow(document.documentElement.dataset.theme || 'day', getUIScale());
   } catch (err) {
     showMessage(`打开 MOD Level 控制窗口失败：${err?.message || err}`, 'error');

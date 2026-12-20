@@ -31,10 +31,9 @@ function applyUIScale(value) {
   activeUIScale = scale;
   const shell = document.querySelector('.modlevel-shell');
   if (shell) {
-    const inversePercent = 10000 / scale;
-    shell.style.width = `${inversePercent}%`;
-    shell.style.marginInline = '0';
-    shell.style.zoom = `${scale}%`;
+    shell.style.width = '100%';
+    shell.style.marginInline = 'auto';
+    shell.style.zoom = scale === 100 ? '' : `${scale}%`;
   }
   const resize = window.go?.main?.ModLevelShell?.SetUIScale;
   if (typeof resize === 'function') {
@@ -78,23 +77,13 @@ window.addEventListener('storage', (event) => {
 });
 
 function makeControlCard(item) {
-  const card = document.createElement('article');
-  card.className = 'sat-card modlevel-control';
-  card.dataset.input = item.input;
+  const row = document.createElement('div');
+  row.className = 'modlevel-control';
+  row.dataset.input = item.input;
 
-  const head = document.createElement('div');
-  head.className = 'modlevel-control-head';
   const title = document.createElement('strong');
+  title.className = 'modlevel-control-title';
   title.textContent = item.label;
-  const value = document.createElement('output');
-  value.className = 'modlevel-value';
-  value.dataset.role = 'value';
-  value.textContent = '—%';
-  head.append(title, value);
-
-  const subtitle = document.createElement('div');
-  subtitle.className = 'modlevel-control-subtitle';
-  subtitle.textContent = `输入源：${item.input}`;
 
   const zone = document.createElement('div');
   zone.className = 'modlevel-slider-zone';
@@ -106,30 +95,22 @@ function makeControlCard(item) {
   slider.value = '0';
   slider.dataset.input = item.input;
   slider.setAttribute('aria-label', `${item.label} 百分比`);
+
+  const value = document.createElement('output');
+  value.className = 'modlevel-value';
+  value.dataset.role = 'value';
+  value.textContent = '—%';
+
   slider.addEventListener('input', () => {
     value.textContent = `${slider.value}%`;
   });
   slider.addEventListener('change', () => {
-    const percent = Number(slider.value);
-    void setValue(item.input, percent, item.label);
+    void setValue(item.input, Number(slider.value), item.label);
   });
+
   zone.appendChild(slider);
-
-  const scale = document.createElement('div');
-  scale.className = 'modlevel-slider-scale';
-  const min = document.createElement('span');
-  min.textContent = '0%';
-  const max = document.createElement('span');
-  max.textContent = '100%';
-  scale.append(min, max);
-
-  const raw = document.createElement('div');
-  raw.className = 'modlevel-raw';
-  raw.dataset.role = 'raw';
-  raw.textContent = 'CI-V BCD: —';
-
-  card.append(head, subtitle, zone, scale, raw);
-  return card;
+  row.append(title, zone, value);
+  return row;
 }
 
 function buildControls(items) {
@@ -138,13 +119,7 @@ function buildControls(items) {
   currentInputsKey = key;
   const host = $('modLevelControls');
   host.replaceChildren();
-  if (!items.length) {
-    const empty = document.createElement('div');
-    empty.className = 'modlevel-empty';
-    empty.textContent = '当前电台没有可用的 MOD Level 控制。';
-    host.appendChild(empty);
-    return;
-  }
+  if (!items.length) return;
   for (const item of items) host.appendChild(makeControlCard(item));
 }
 
@@ -159,11 +134,6 @@ function renderState(state) {
       : state?.transport === 'serial'
         ? 'USB / Bluetooth / 串口'
         : '—';
-  $('sourceHint').textContent = state?.model === 'IC-9700'
-    ? '当前显示 ACC、USB、LAN 三路独立 MOD 输入电平。'
-    : state?.model === 'IC-705'
-      ? '当前显示 USB、WLAN 两路独立 MOD 输入电平。'
-      : '根据电台型号显示可调节的 MOD 输入。';
   $('connectionState').textContent = connected ? '已连接' : '未连接';
   $('connectionState').className = `sat-state-pill ${connected ? 'sat-on' : 'sat-off'}`;
   $('refreshBtn').disabled = !connected || refreshInFlight || controlInFlight;
@@ -175,7 +145,6 @@ function renderState(state) {
     if (!card) continue;
     const slider = card.querySelector('input[type="range"]');
     const value = card.querySelector('[data-role="value"]');
-    const raw = card.querySelector('[data-role="raw"]');
     const isEditing = document.activeElement === slider;
     if (item.known && !isEditing) {
       slider.value = String(item.level);
@@ -184,15 +153,10 @@ function renderState(state) {
       value.textContent = '—%';
     }
     value.classList.toggle('known', !!item.known);
-    raw.textContent = item.known ? `CI-V BCD: ${String(item.raw).padStart(4, '0')}` : 'CI-V BCD: 读取失败';
     slider.disabled = !connected || !item.known || controlInFlight;
   }
 
-  $('lastTX').textContent = state?.lastTX || 'No data';
-  $('lastRX').textContent = state?.lastRX || 'No data';
-  if (!connected) showMessage('请先连接 IC-9700 或 IC-705，再读取 MOD Level。');
-  else if (state.error) showMessage(state.error, 'error');
-  else showMessage('MOD 输入电平已同步。');
+  if (state.error) showMessage(state.error, 'error');
 }
 
 async function refresh() {
@@ -201,7 +165,9 @@ async function refresh() {
   $('refreshBtn').disabled = true;
   try {
     const data = await rpc('/api/mod-level/state', { method: 'GET', headers: {} });
-    renderState(data.state || {});
+    const nextState = data.state || {};
+    if (!nextState.error) showMessage('');
+    renderState(nextState);
   } catch (err) {
     showMessage(String(err?.message || err), 'error');
   } finally {

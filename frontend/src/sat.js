@@ -28,11 +28,10 @@ function applyUIScale(value) {
   activeUIScale = scale;
   const shell = document.querySelector('.sat-shell');
   if (shell) {
-    const inversePercent = 10000 / scale;
-    shell.style.width = `${inversePercent}%`;
-    shell.style.minHeight = `${inversePercent}%`;
-    shell.style.marginInline = '0';
-    shell.style.zoom = `${scale}%`;
+    shell.style.width = '100%';
+    shell.style.minHeight = '100%';
+    shell.style.marginInline = 'auto';
+    shell.style.zoom = scale === 100 ? '' : `${scale}%`;
   }
   // This method is bound by Wails in the SAT helper process and resizes the
   // actual native window frame to match the content scale.
@@ -140,7 +139,7 @@ async function setAlwaysOnTop(enabled) {
   await fn(enabled);
   topmost = !!enabled;
   updateTopmostUI();
-  showMessage(topmost ? 'SAT 窗口已置顶。' : 'SAT 窗口已取消置顶。', 'ok');
+  showMessage('');
 }
 
 function focusOwnWindow() {
@@ -178,8 +177,6 @@ function renderState(data) {
     }
   }
 
-  if (!connected) showMessage('连接电台后读取卫星状态。');
-  else if (!sat.enabled) showMessage('卫星模式未启用。');
 }
 
 async function refresh() {
@@ -187,6 +184,7 @@ async function refresh() {
   refreshInFlight = true;
   try {
     const data = await rpc('/api/sat/state', { method: 'GET', headers: {} });
+    showMessage('');
     renderState(data);
   } catch (err) {
     setEnabled(false);

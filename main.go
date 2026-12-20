@@ -88,7 +88,7 @@ func (s *SatelliteShell) SetUIScale(scale int) {
 		scale = 100
 	}
 	if s.ctx != nil {
-		runtime.WindowSetSize(s.ctx, 600*scale/100, 690*scale/100)
+		runtime.WindowSetSize(s.ctx, 680*scale/100, 460*scale/100)
 	}
 }
 
@@ -106,9 +106,9 @@ func runSatelliteWindow() error {
 
 	return wails.Run(&options.App{
 		Title:         "IC-9700 SAT",
-		Width:         600 * scale / 100,
-		Height:        690 * scale / 100,
-		DisableResize: true,
+		Width:         680 * scale / 100,
+		Height:        460 * scale / 100,
+		DisableResize: false,
 		StartHidden:   true,
 		AssetsHandler: handler,
 		OnStartup:     shell.startup,
@@ -152,7 +152,7 @@ func (s *PreampShell) SetUIScale(scale int) {
 		scale = 100
 	}
 	if s.ctx != nil {
-		runtime.WindowSetSize(s.ctx, 900*scale/100, 740*scale/100)
+		runtime.WindowSetSize(s.ctx, 720*scale/100, 470*scale/100)
 	}
 }
 
@@ -168,8 +168,8 @@ func runPreampWindow() error {
 	}
 	return wails.Run(&options.App{
 		Title:         "IC-9700 / IC-705 PREAMP",
-		Width:         900 * scale / 100,
-		Height:        740 * scale / 100,
+		Width:         720 * scale / 100,
+		Height:        470 * scale / 100,
 		DisableResize: false,
 		StartHidden:   true,
 		AssetsHandler: handler,
@@ -206,7 +206,7 @@ func (s *ModLevelShell) SetUIScale(scale int) {
 		scale = 100
 	}
 	if s.ctx != nil {
-		runtime.WindowSetSize(s.ctx, 760*scale/100, 560*scale/100)
+		runtime.WindowSetSize(s.ctx, 680*scale/100, 400*scale/100)
 	}
 }
 
@@ -222,8 +222,8 @@ func runModLevelWindow() error {
 	}
 	return wails.Run(&options.App{
 		Title:         "IC-9700 / IC-705 MOD LEVEL",
-		Width:         760 * scale / 100,
-		Height:        560 * scale / 100,
+		Width:         680 * scale / 100,
+		Height:        400 * scale / 100,
 		DisableResize: false,
 		StartHidden:   true,
 		AssetsHandler: handler,

@@ -36,10 +36,9 @@ function applyUIScale(value) {
   activeUIScale = scale;
   const shell = document.querySelector('.preamp-shell');
   if (shell) {
-    const inversePercent = 10000 / scale;
-    shell.style.width = `${inversePercent}%`;
-    shell.style.marginInline = '0';
-    shell.style.zoom = `${scale}%`;
+    shell.style.width = '100%';
+    shell.style.marginInline = 'auto';
+    shell.style.zoom = scale === 100 ? '' : `${scale}%`;
   }
   const resize = window.go?.main?.PreampShell?.SetUIScale;
   if (typeof resize === 'function') {
@@ -85,17 +84,18 @@ window.addEventListener('storage', (event) => {
   if (event.key === UI_SCALE_KEY) void syncUIScale();
 });
 
-function setStateValue(id, known, enabled) {
-  const el = $(id);
-  if (!el) return;
-  el.textContent = known ? (enabled ? 'ON' : 'OFF') : '读取失败';
-  el.className = `preamp-state-value ${known ? (enabled ? 'on' : 'off') : 'unknown'}`;
-}
-
-function updateToggle(button, connected, known, enabled, onLabel = '关闭', offLabel = '开启') {
+function updateToggle(button, connected, known, enabled) {
+  const state = known ? (enabled ? 'ON' : 'OFF') : '—';
+  const stateBadge = button.querySelector('.assist-state');
   button.disabled = !connected || !known || controlInFlight;
-  button.textContent = enabled ? onLabel : offLabel;
-  button.classList.toggle('selected', !!enabled);
+  button.classList.toggle('selected', !!known && !!enabled);
+  button.classList.toggle('is-on', !!known && !!enabled);
+  button.classList.toggle('is-off', !!known && !enabled);
+  button.setAttribute('aria-pressed', known && enabled ? 'true' : 'false');
+  if (stateBadge) {
+    stateBadge.textContent = state;
+    stateBadge.className = `assist-state ${known ? (enabled ? 'on' : 'off') : 'unknown'}`;
+  }
 }
 
 function render9700(state) {
@@ -103,17 +103,14 @@ function render9700(state) {
   $('ic705Panel').hidden = true;
 
   const known = !!state.preampKnown;
-  setStateValue('internalState', known, !!state.internalEnabled);
-  setStateValue('externalState', known, !!state.externalEnabled);
   updateToggle($('internalToggle'), !!state.connected, known, !!state.internalEnabled);
   updateToggle($('externalToggle'), !!state.connected, !!state.externalKnown, !!state.externalEnabled);
 
   const byBand = new Map((state.bands || []).map((item) => [item.band, item]));
-  for (const [band, suffix] of [['144M', '144'], ['430M', '430'], ['1200M', '1200']]) {
+  for (const band of ['144M', '430M', '1200M']) {
     const data = byBand.get(band) || {};
-    setStateValue(`biasState${suffix}`, !!data.biasKnown, !!data.biasEnabled);
     const button = document.querySelector(`.bias-toggle[data-band="${band}"]`);
-    if (button) updateToggle(button, !!state.connected, !!data.biasKnown, !!data.biasEnabled, '关闭偏置', '开启偏置');
+    if (button) updateToggle(button, !!state.connected, !!data.biasKnown, !!data.biasEnabled);
   }
 }
 
@@ -151,12 +148,7 @@ function renderState(state) {
     $('ic705Panel').hidden = true;
   }
 
-  setText('lastTX', state?.lastTX || 'No data');
-  setText('lastRX', state?.lastRX || 'No data');
-  if (!connected) showMessage('请先连接 IC-9700 或 IC-705，再读取前放状态。');
-  else if (state.error) showMessage(state.error, 'error');
-  else if (model === 'IC-9700') showMessage('已同步当前操作频段的前放选择及 144M / 430M / 1200M 三路独立偏置。');
-  else showMessage('已同步 IC-705 内置前放状态。144 / 430 MHz 请使用 OFF / ON。');
+  if (state.error) showMessage(state.error, 'error');
 }
 
 async function refresh() {
@@ -165,7 +157,9 @@ async function refresh() {
   $('refreshBtn').disabled = true;
   try {
     const data = await rpc('/api/preamp/state', { method: 'GET', headers: {} });
-    renderState(data.state || {});
+    const nextState = data.state || {};
+    if (!nextState.error) showMessage('');
+    renderState(nextState);
   } catch (err) {
     showMessage(String(err?.message || err), 'error');
   } finally {

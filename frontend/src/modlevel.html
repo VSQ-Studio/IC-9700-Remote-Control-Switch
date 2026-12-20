@@ -12,50 +12,26 @@
   <div class="sat-shell modlevel-shell">
     <header class="sat-header">
       <div class="sat-heading">
-        <div class="sat-kicker">MOD INPUT LEVEL CONTROL</div>
-        <h1>MOD Level 控制</h1>
+        <div class="sat-kicker">MOD INPUT LEVEL</div>
+        <h1>MOD Level</h1>
       </div>
       <div class="sat-header-actions">
         <div id="connectionState" class="sat-state-pill">未连接</div>
-        <button id="refreshBtn" class="sat-topmost-btn">刷新状态</button>
+        <button id="refreshBtn" class="sat-topmost-btn">刷新</button>
         <button id="topmostBtn" class="sat-topmost-btn" aria-label="窗口置顶" aria-pressed="false"><span class="pin-icon">⌖</span><span>置顶</span></button>
       </div>
     </header>
 
     <main class="sat-content modlevel-content">
-      <section class="sat-card modlevel-summary">
-        <div>
-          <div class="section-caption">当前电台</div>
-          <strong id="modelLabel" class="modlevel-model">—</strong>
-        </div>
-        <div class="modlevel-transport-block">
-          <span>连接方式</span>
-          <strong id="transportLabel">—</strong>
-        </div>
-        <div class="modlevel-hint" id="sourceHint">根据电台型号显示可调节的 MOD 输入。</div>
-      </section>
-
+      <div class="modlevel-meta">
+        <strong id="modelLabel">—</strong>
+        <span id="transportLabel">—</span>
+      </div>
       <section class="modlevel-panel">
-        <div class="modlevel-section-heading">
-          <div>
-            <div class="section-caption">MOD INPUT</div>
-            <h2>调制输入电平</h2>
-          </div>
-          <span class="modlevel-range-label">0–100%</span>
-        </div>
-        <div id="modLevelControls" class="modlevel-controls">
-          <div class="modlevel-empty">连接电台后读取电平设置。</div>
-        </div>
-        <div class="modlevel-note">
-          电平使用 0–100% 显示，写入时转换为 CI-V 四位 BCD 数值 0000–0255。每个输入源单独读取和设置。IC-9700 / IC-705 的 SkyCAT TCP 连接需要安装本项目提供的型号专属辅助端口扩展补丁。
-        </div>
+        <h2 class="modlevel-title">调制输入电平</h2>
+        <div id="modLevelControls" class="modlevel-controls"></div>
       </section>
-
-      <div id="modLevelMessage" class="message">连接电台后读取 MOD Level。</div>
-      <section class="modlevel-frames sat-card">
-        <div><span>Last TX</span><code id="lastTX">No data</code></div>
-        <div><span>Last RX</span><code id="lastRX">No data</code></div>
-      </section>
+      <div id="modLevelMessage" class="message" aria-live="polite"></div>
     </main>
   </div>
   <script type="module" src="modlevel.js"></script>
